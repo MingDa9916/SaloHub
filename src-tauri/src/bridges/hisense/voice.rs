@@ -1,4 +1,5 @@
 use super::config::HisenseConfig;
+use crate::audio::pcm_router;
 use crate::bridges::xiaomi::{key_mapping::IndependentVoiceShortcut, voice_pcm};
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
 use parking_lot::Mutex;
@@ -232,7 +233,7 @@ impl Capture {
         peak: Arc<AtomicU32>,
         frames: Arc<AtomicU64>,
     ) -> Result<Self, String> {
-        if !crate::audio::pcm_router::audio_router_ready() {
+        if !pcm_router::audio_router_ready() {
             return Err("语音路由未就绪，请在首页检查虚拟声卡与语音路由".into());
         }
         let devices = cpal::default_host()
@@ -253,9 +254,9 @@ impl Capture {
         let name = device.name().map_err(|e| e.to_string())?;
         let supported = device.default_input_config().map_err(|e| e.to_string())?;
         let config: cpal::StreamConfig = supported.clone().into();
-        let socket = UdpSocket::bind("127.0.0.1:0").map_err(|e| e.to_string())?;
+        let socket = pcm_router::bind_pcm_client().map_err(|e| e.to_string())?;
         socket
-            .connect(("127.0.0.1", crate::audio::pcm_router::DEFAULT_PCM_PORT))
+            .connect(("127.0.0.1", pcm_router::pcm_port()))
             .map_err(|e| e.to_string())?;
         socket.set_nonblocking(true).map_err(|e| e.to_string())?;
         let _ = socket.send(b"CLEAR");

@@ -1,16 +1,16 @@
 {
-  "tag_name": "v1.0.5",
-  "name": "SaloHUb 1.0.5",
-  "body": "# SaloHUb 1.0.5\n\n- 修复海信遥控器按住语音键说话约 8 秒后被提前停止的问题。长按期间保持录音，松开语音键时结束。\n- 普通按键仍使用超时释放保护，避免持续串码。\n- 回归检查通过。在海信遥控器和千问输入法上实测持续录音 15.46 秒，松开后结束。\n\n升级前，请先从系统托盘退出正在运行的 SaloHUb，再运行 Windows x64 安装程序。\n",
+  "tag_name": "v1.0.6",
+  "name": "SaloHUb 1.0.6",
+  "body": "# SaloHUb 1.0.6\n\n- 修复 Windows 临时 UDP 端口耗尽时，遥控器语音无法启动的问题。语音路由检测和音频传输会自动尝试本机备用端口。\n- 海信与小米共用备用端口机制。已在 Windows 临时 UDP 端口耗尽的环境下，用海信遥控器和千问输入法验证短句识别恢复。\n\n升级前，请先从系统托盘退出正在运行的 SaloHUb，再运行 Windows x64 安装程序。\n",
   "published_at": null,
   "draft": false,
   "prerelease": false,
   "assets": [
     {
-      "name": "SaloHUb_1.0.5_x64-setup.exe",
-      "size": 15724285,
-      "digest": "sha256:b8032b92cf37f2124b6e1597f63eabff85f9c691379bcad4b8238d8478686891",
-      "browser_download_url": "https://github.com/MingDa9916/SaloHub/releases/download/v1.0.5/SaloHUb_1.0.5_x64-setup.exe"
+      "name": "SaloHUb_1.0.6_x64-setup.exe",
+      "size": 15727016,
+      "digest": "sha256:5881f6f1d561cf609ef63c6be5ccf0f0df09f6b49c04539942810a843909f346",
+      "browser_download_url": "https://github.com/MingDa9916/SaloHub/releases/download/v1.0.6/SaloHUb_1.0.6_x64-setup.exe"
     }
   ]
 }

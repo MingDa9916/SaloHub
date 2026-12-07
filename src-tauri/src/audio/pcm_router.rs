@@ -6,7 +6,7 @@
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
 use parking_lot::Mutex;
 use std::collections::VecDeque;
-use std::net::UdpSocket;
+use std::net::{Ipv4Addr, SocketAddrV4, UdpSocket};
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, AtomicU8, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -237,11 +237,28 @@ impl PlaybackReporter {
     }
 }
 
-fn pcm_port() -> u16 {
+pub(crate) fn pcm_port() -> u16 {
     std::env::var("REMOTE_BRIDGE_PCM_PORT")
         .ok()
         .and_then(|s| s.parse().ok())
         .unwrap_or(DEFAULT_PCM_PORT)
+}
+
+/// Bind the local PCM client even when Windows cannot allocate a dynamic UDP port.
+pub(crate) fn bind_pcm_client() -> std::io::Result<UdpSocket> {
+    let bind = |port| UdpSocket::bind(SocketAddrV4::new(Ipv4Addr::LOCALHOST, port));
+    let error = match bind(0) {
+        Err(error) if cfg!(windows) && error.raw_os_error() == Some(10055) => error,
+        result => return result,
+    };
+    // Keep these candidates outside the default Windows dynamic port range.
+    // Each bind is exclusive, so concurrent clients move to a free port.
+    for port in 31681..=31688 {
+        if let Ok(socket) = bind(port) {
+            return Ok(socket);
+        }
+    }
+    Err(error)
 }
 
 fn find_cable(host: &cpal::Host) -> Result<cpal::Device, String> {
@@ -709,7 +726,7 @@ pub fn audio_router_process_alive() -> bool {
 /// UDP PING/PONG：语音路由就绪（对齐 Python audio status）
 pub fn audio_router_ready() -> bool {
     let port = pcm_port();
-    let Ok(sock) = UdpSocket::bind("127.0.0.1:0") else {
+    let Ok(sock) = bind_pcm_client() else {
         return false;
     };
     let _ = sock.set_read_timeout(Some(Duration::from_millis(300)));

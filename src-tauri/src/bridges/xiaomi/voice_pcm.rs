@@ -7,7 +7,7 @@ use std::time::{Duration, Instant};
 use parking_lot::Mutex;
 use std::collections::VecDeque;
 
-use crate::audio::pcm_router::DEFAULT_PCM_PORT;
+use crate::audio::pcm_router::{bind_pcm_client, pcm_port};
 
 struct Client {
     sock: UdpSocket,
@@ -61,13 +61,6 @@ static PENDING: Mutex<PendingFrames> = Mutex::new(PendingFrames {
     dropped_ms: 0,
 });
 
-fn pcm_port() -> u16 {
-    std::env::var("REMOTE_BRIDGE_PCM_PORT")
-        .ok()
-        .and_then(|s| s.parse().ok())
-        .unwrap_or(DEFAULT_PCM_PORT)
-}
-
 fn peer_addr() -> SocketAddr {
     SocketAddr::from(([127, 0, 0, 1], pcm_port()))
 }
@@ -97,7 +90,7 @@ fn ensure_started_inner() -> Result<(), String> {
         }
     }
     let peer = peer_addr();
-    let sock = UdpSocket::bind("127.0.0.1:0").map_err(|e| e.to_string())?;
+    let sock = bind_pcm_client().map_err(|e| e.to_string())?;
     sock.set_read_timeout(Some(Duration::from_millis(150)))
         .map_err(|e| e.to_string())?;
     let deadline = Instant::now() + Duration::from_secs(4);
