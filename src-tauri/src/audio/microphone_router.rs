@@ -12,6 +12,7 @@ use std::time::{Duration, Instant};
 
 const ROUTE_SCRIPT_NAME: &str = "microphone-route.ps1";
 const ROUTE_TIMEOUT: Duration = Duration::from_secs(3);
+const WARMUP_TIMEOUT: Duration = Duration::from_secs(12);
 const MONITOR_INTERVAL: Duration = Duration::from_secs(2);
 const WORKER_RESTART_BACKOFF: Duration = Duration::from_secs(1);
 const MAX_RESTORE_DELAY_SECONDS: u8 = 60;
@@ -348,6 +349,11 @@ pub fn apply_settings(always_on: bool, restore_delay_enabled: bool, restore_dela
 
 /// Switch to CABLE before the voice shortcut is sent.
 pub fn voice_pressed() {
+    // The monitor may be waiting on a cold helper. Always-on edges do not
+    // change endpoint ownership, so they must not wait for that operation.
+    if always_on() {
+        return;
+    }
     let Some(_operation) = lock_running_route_operation(route_operation(), &ROUTE_EXITING) else {
         return;
     };
@@ -359,17 +365,21 @@ pub fn voice_pressed() {
         }
         press_requires_route(&current)
     };
-    // Always-on mode already routes the default capture device in the
-    // background.  The voice edge must stay free of process creation so it
-    // cannot steal focus from the selected input field.
     if should_route {
         ensure_cable();
     }
 }
 
+fn always_on() -> bool {
+    state().lock().unwrap_or_else(|error| error.into_inner()).mode == Some(Mode::AlwaysOn)
+}
+
 /// Restore only when the application still owns the default endpoint. A user
 /// selection made while speaking therefore always wins over the old snapshot.
 pub fn voice_released() {
+    if always_on() {
+        return;
+    }
     let Some(_operation) = lock_running_route_operation(route_operation(), &ROUTE_EXITING) else {
         return;
     };
@@ -545,7 +555,7 @@ pub fn warmup_async() {
             action: RouteAction::Warmup,
             previous: None,
             reply: None,
-            control: Arc::new(RequestControl::new(ROUTE_TIMEOUT)),
+            control: Arc::new(RequestControl::new(WARMUP_TIMEOUT)),
         })
         .is_err()
     {
@@ -758,10 +768,15 @@ fn ensure_cable() {
             started.elapsed().as_millis(),
             response.message
         ),
-        Err(error) => log::warn!(
-            "microphone route action=EnsureCable result=error elapsed_ms={} error={error}",
-            started.elapsed().as_millis()
-        ),
+        Err(error) => {
+            log::warn!(
+                "microphone route action=EnsureCable result=error elapsed_ms={} error={error}",
+                started.elapsed().as_millis()
+            );
+            if always_on() {
+                warmup_async();
+            }
+        }
     }
     let needs_recovery = {
         let current = state().lock().unwrap_or_else(|error| error.into_inner());

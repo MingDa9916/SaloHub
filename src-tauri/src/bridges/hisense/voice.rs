@@ -1,5 +1,8 @@
 use super::config::HisenseConfig;
-use crate::audio::pcm_router;
+use crate::audio::{
+    feedback::{self, VoiceSource},
+    pcm_router,
+};
 use crate::bridges::xiaomi::{key_mapping::IndependentVoiceShortcut, voice_pcm};
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
 use parking_lot::Mutex;
@@ -61,7 +64,7 @@ impl Voice {
                         drop(shortcut);
                         crate::audio::microphone_router::voice_released();
                         voice_pcm::release_external_voice();
-                        crate::audio::feedback::voice_stopped();
+                        feedback::voice_stopped(VoiceSource::Hisense);
                         s.lock().active = false;
                         p.store(0, Ordering::Relaxed);
                     }
@@ -131,7 +134,7 @@ impl Voice {
                                 continue;
                             }
                             capture.open_gate();
-                            crate::audio::feedback::voice_started();
+                            feedback::voice_started(VoiceSource::Hisense);
                             s.lock().active = true;
                             s.lock().error = None;
                             log::info!(

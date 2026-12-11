@@ -248,7 +248,7 @@ pub async fn stop_bridge(
     let _lifecycle = XIAOMI_LIFECYCLE_LOCK.lock();
     let bt = parse_bridge_type(&bridge_type)?;
     if bt == BridgeType::Xiaomi {
-        crate::audio::feedback::cancel();
+        crate::audio::feedback::cancel_xiaomi();
         if let Some(runtime) = app.try_state::<Arc<XiaomiRuntime>>() {
             runtime.request_stop();
             runtime.cancel_active_session("stop_bridge");
@@ -917,7 +917,7 @@ fn restart_xiaomi_bridge_core(
     }
     crate::bridges::xiaomi::key_mapping::cancel_pending_gestures();
     log::info!("XIAOMI host: restart bridge requested");
-    crate::audio::feedback::cancel();
+    crate::audio::feedback::cancel_xiaomi();
     append_host_log(config_manager, "bridge restart requested");
 
     // Stop the coordinator before teardown, so it cannot reattach Tap during restart.

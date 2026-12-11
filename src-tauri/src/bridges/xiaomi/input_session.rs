@@ -69,13 +69,30 @@ impl AtvvStartWatchdog {
         }
     }
 
-    /// Both explicit AUDIO_START and an early PCM packet use this edge, so the
-    /// input-method shortcut is never skipped when control packets race audio.
+    /// An explicit AUDIO_START can open the session without MIC_OPEN.
     fn mark_active(&self) -> bool {
         let Ok(mut phase) = self.phase.lock() else {
             return false;
         };
         if matches!(*phase, AtvvStartPhase::Active) {
+            return false;
+        }
+        *phase = AtvvStartPhase::Active;
+        true
+    }
+
+    /// Audio can precede AUDIO_START, but an audio packet alone is not a key edge.
+    fn mark_active_from_pcm(&self, now: Instant) -> bool {
+        let Ok(mut phase) = self.phase.lock() else {
+            return false;
+        };
+        let AtvvStartPhase::MicOpenPending(opened_at) = *phase else {
+            return false;
+        };
+        if !now
+            .checked_duration_since(opened_at)
+            .is_some_and(|elapsed| elapsed < ATVV_MIC_START_TIMEOUT)
+        {
             return false;
         }
         *phase = AtvvStartPhase::Active;
@@ -377,26 +394,9 @@ fn windows_run_input_session(
         Some(initial_connected),
     );
 
-    // A valid WinRT device object may start in Disconnected while the remote
-    // is waking. Wait for the status edge before discovering services; a
-    // one-shot enumeration otherwise leaves ATVV permanently unavailable.
-    let setup_connected = if initial_connected {
-        true
-    } else {
-        wait_for_connected(&device, &runtime, session_id)
-    };
-    if setup_connected != initial_connected {
-        crate::bridges::xiaomi::connect::publish_link_state(
-            &app,
-            &runtime,
-            paired,
-            Some(setup_connected),
-        );
-    }
-
     // Keep a Windows GATT session alive for the entire input session.  This
     // asks the Bluetooth stack to establish the link when the remote wakes,
-    // rather than relying on a one-off discovery request with a short timeout.
+    // so arm it before waiting for the Connected status.
     let maintained = runtime
         .maintained
         .lock()
@@ -424,6 +424,19 @@ fn windows_run_input_session(
         }
     } else {
         log::warn!("XIAOMI GATT session unavailable; using operation-triggered connection");
+    }
+
+    let setup_connected = initial_connected || wait_for_connected(&device, &runtime, session_id);
+    if !runtime.session_active(session_id) {
+        return Ok(());
+    }
+    if setup_connected != initial_connected {
+        crate::bridges::xiaomi::connect::publish_link_state(
+            &app,
+            &runtime,
+            paired,
+            Some(setup_connected),
+        );
     }
 
     let mut resources = LinkResources {
@@ -2010,7 +2023,7 @@ fn on_voice_remote_press(
     mark_voice_shortcut_ready(state, None);
     // Route the microphone and deliver the original shortcut before queuing
     // the start cue. A playback problem cannot delay either operation.
-    crate::audio::feedback::voice_started();
+    crate::audio::feedback::voice_started(crate::audio::feedback::VoiceSource::Xiaomi);
     notify_voice_phase(app, gate, true);
     crate::bridges::xiaomi::voice_meter::set_session(true);
     log::info!(
@@ -2052,7 +2065,7 @@ fn on_voice_remote_release(
     if !was_pressed {
         return;
     }
-    crate::audio::feedback::voice_stopped();
+    crate::audio::feedback::voice_stopped(crate::audio::feedback::VoiceSource::Xiaomi);
 
     if toggle {
         if press_ms < minimum_press_ms {
@@ -2377,10 +2390,10 @@ fn handle_atvv_audio(
     use crate::bridges::xiaomi::adpcm_decoder::postprocess;
     use crate::bridges::xiaomi::voice_pcm;
 
-    if !payload.is_empty() && watchdog.mark_active() {
-        // Some RC003 firmware emits PCM before (or without) AUDIO_START. The
-        // previous implementation cleared the timeout here but never pressed
-        // the configured IME shortcut, leaving a live stream with no text.
+    if payload.is_empty() {
+        return;
+    }
+    if watchdog.mark_active_from_pcm(Instant::now()) {
         on_voice_remote_press(app, gate, state, "implicit_pcm");
     }
 
@@ -2391,30 +2404,10 @@ fn handle_atvv_audio(
         let Ok(mut st) = state.lock() else {
             return;
         };
-        if !st.codec_supported {
+        if !st.codec_supported || !st.remote_pressed || !st.streaming {
             return;
         }
         st.first_audio_at.get_or_insert_with(Instant::now);
-        if !st.streaming {
-            // 按键已按下但 streaming 尚未置位时，音频首帧可直接入流
-            if st.remote_pressed {
-                st.streaming = true;
-                st.pending.clear();
-            } else if let Some(t) = st.last_mic_off {
-                if t.elapsed() < Duration::from_millis(300) {
-                    return;
-                }
-                st.streaming = true;
-                st.pending.clear();
-                voice_pcm::clear();
-                log::info!("XIAOMI ATVV MIC ON session=implicit_audio_race");
-            } else {
-                st.streaming = true;
-                st.pending.clear();
-                voice_pcm::clear();
-                log::info!("XIAOMI ATVV MIC ON session=implicit_audio_race");
-            }
-        }
         st.pending.extend_from_slice(payload);
         let mut out = Vec::new();
         while st.pending.len() >= st.frame_size {
@@ -2808,14 +2801,27 @@ mod tests {
     fn explicit_or_implicit_audio_start_activates_only_once_and_cancels_timeout() {
         let opened_at = std::time::Instant::now();
         let watchdog = AtvvStartWatchdog::new(41);
-        watchdog.arm_mic_open(opened_at);
 
+        assert!(!watchdog.mark_active_from_pcm(opened_at));
         assert!(watchdog.mark_active());
+        assert!(!watchdog.mark_active_from_pcm(opened_at));
+        watchdog.clear();
+        assert!(!watchdog.mark_active_from_pcm(opened_at));
+
+        watchdog.arm_mic_open(opened_at);
+        assert!(watchdog.mark_active_from_pcm(opened_at + std::time::Duration::from_millis(30)));
         assert!(!watchdog.mark_active());
         assert_eq!(
             watchdog.take_timeout(41, opened_at + ATVV_MIC_START_TIMEOUT),
             None
         );
+
+        watchdog.clear();
+        let next_open = opened_at + ATVV_MIC_START_TIMEOUT;
+        watchdog.arm_mic_open(next_open);
+        let expired = next_open + ATVV_MIC_START_TIMEOUT;
+        assert!(!watchdog.mark_active_from_pcm(expired));
+        assert!(watchdog.take_timeout(41, expired).is_some());
     }
 
     #[test]

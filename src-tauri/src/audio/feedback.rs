@@ -31,39 +31,46 @@ pub(crate) enum Cue {
     End,
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum VoiceSource {
+    Xiaomi,
+    Hisense,
+}
+
 enum Command {
-    Start,
-    End,
-    Cancel,
+    Start(VoiceSource),
+    End(VoiceSource),
+    Cancel(Option<VoiceSource>),
     Configure(Option<CuePair>),
     Preview(Cue, Clip),
 }
 
 #[derive(Default)]
 struct SessionState {
-    active: bool,
+    active: Option<VoiceSource>,
 }
 
 impl SessionState {
     fn accept(&mut self, command: Command) -> Option<Cue> {
         match command {
-            Command::Start => {
-                if self.active {
-                    return None;
-                }
-                self.active = true;
+            Command::Start(source) if self.active.is_none() => {
+                self.active = Some(source);
                 Some(Cue::Start)
             }
-            Command::End if self.active => {
-                self.active = false;
+            Command::End(source) if self.active == Some(source) => {
+                self.active = None;
                 Some(Cue::End)
-            }
-            Command::Cancel => {
-                self.active = false;
-                None
             }
             _ => None,
         }
+    }
+
+    fn cancel(&mut self, source: Option<VoiceSource>) -> bool {
+        if source.is_some() && source != self.active {
+            return false;
+        }
+        self.active = None;
+        true
     }
 }
 
@@ -88,14 +95,17 @@ fn send(command: Command) {
     }
 }
 
-pub fn voice_started() {
-    send(Command::Start);
+pub(crate) fn voice_started(source: VoiceSource) {
+    send(Command::Start(source));
 }
-pub fn voice_stopped() {
-    send(Command::End);
+pub(crate) fn voice_stopped(source: VoiceSource) {
+    send(Command::End(source));
 }
 pub fn cancel() {
-    send(Command::Cancel);
+    send(Command::Cancel(None));
+}
+pub fn cancel_xiaomi() {
+    send(Command::Cancel(Some(VoiceSource::Xiaomi)));
 }
 
 pub(crate) type Clip = Arc<Vec<[f32; 2]>>;
@@ -663,18 +673,21 @@ fn worker(receiver: mpsc::Receiver<(Command, Instant)>) {
                     }
                 }
                 Command::Preview(cue, clip) => {
-                    if !session.active {
+                    if session.active.is_none() {
                         pending.clear();
                         next = Some((cue, clip, false));
                     }
                 }
-                Command::Cancel => {
-                    session.accept(Command::Cancel);
-                    session_clips = None;
-                    clear = true;
+                Command::Cancel(source) => {
+                    if session.cancel(source) {
+                        session_clips = None;
+                        clear = true;
+                    }
                 }
                 edge => match session.accept(edge) {
                     Some(Cue::Start) => {
+                        // An older release cue is stale once a new press arrives.
+                        pending.clear();
                         session_clips = configured.clone();
                         if let Some(clips) = &session_clips {
                             next = Some((Cue::Start, clips[0].clone(), true));
@@ -763,10 +776,12 @@ fn worker(receiver: mpsc::Receiver<(Command, Instant)>) {
                 observed.target.failed.store(true, Ordering::Release);
             }
         }
-        let protected = pending.front().is_some_and(|cue| cue.live)
+        let protected = pending
+            .front()
+            .is_some_and(|cue| cue.live && cue.cue == Cue::End)
             && observation
                 .as_ref()
-                .is_some_and(Observation::protects_attack);
+                .is_some_and(|previous| previous.cue == Cue::Start && previous.protects_attack());
         if !protected && !pending.is_empty() {
             // Snapshot an already-open stream. No COM, XML, enumeration, sleeps
             // or file reads exist between receiving an edge and handing it off.
@@ -864,9 +879,9 @@ pub fn preview() -> bool {
     let before_start = START_BEGUN.load(Ordering::Acquire);
     let before_end = END_BEGUN.load(Ordering::Acquire);
     let before_completed = COMPLETED_END.load(Ordering::Acquire);
-    voice_started();
+    voice_started(VoiceSource::Xiaomi);
     std::thread::sleep(Duration::from_millis(120));
-    voice_stopped();
+    voice_stopped(VoiceSource::Xiaomi);
     let deadline = Instant::now() + Duration::from_secs(5);
     while Instant::now() < deadline {
         if START_BEGUN.load(Ordering::Acquire) > before_start
@@ -895,15 +910,19 @@ mod tests {
     #[test]
     fn native_session_edges_are_immediate_and_deduplicated() {
         let mut state = SessionState::default();
-        assert_eq!(state.accept(Command::End), None);
-        assert_eq!(state.accept(Command::Start), Some(Cue::Start));
-        assert_eq!(state.accept(Command::Start), None);
-        assert_eq!(state.accept(Command::End), Some(Cue::End));
-        assert_eq!(state.accept(Command::End), None);
-        state.accept(Command::Start);
-        state.accept(Command::Cancel);
-        assert_eq!(state.accept(Command::End), None);
-        assert_eq!(state.accept(Command::Start), Some(Cue::Start));
+        let xiaomi = VoiceSource::Xiaomi;
+        let hisense = VoiceSource::Hisense;
+        assert_eq!(state.accept(Command::End(xiaomi)), None);
+        assert_eq!(state.accept(Command::Start(hisense)), Some(Cue::Start));
+        assert_eq!(state.accept(Command::Start(hisense)), None);
+        assert!(!state.cancel(Some(xiaomi)));
+        assert_eq!(state.accept(Command::End(xiaomi)), None);
+        assert_eq!(state.accept(Command::End(hisense)), Some(Cue::End));
+        assert_eq!(state.accept(Command::End(hisense)), None);
+        state.accept(Command::Start(xiaomi));
+        assert!(state.cancel(Some(xiaomi)));
+        assert_eq!(state.accept(Command::End(xiaomi)), None);
+        assert_eq!(state.accept(Command::Start(xiaomi)), Some(Cue::Start));
     }
 
     fn playing(id: u64, cue: Cue, value: f32) -> Playing {

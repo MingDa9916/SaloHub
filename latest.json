@@ -1,16 +1,16 @@
 {
-  "tag_name": "v1.0.6",
-  "name": "SaloHUb 1.0.6",
-  "body": "# SaloHUb 1.0.6\n\n- 修复 Windows 临时 UDP 端口耗尽时，遥控器语音无法启动的问题。语音路由检测和音频传输会自动尝试本机备用端口。\n- 海信与小米共用备用端口机制。已在 Windows 临时 UDP 端口耗尽的环境下，用海信遥控器和千问输入法验证短句识别恢复。\n\n升级前，请先从系统托盘退出正在运行的 SaloHUb，再运行 Windows x64 安装程序。\n",
+  "tag_name": "v1.0.7",
+  "name": "SaloHUb 1.0.7",
+  "body": "# SaloHUb 1.0.7\n\n- 修复小米遥控器松手后，迟到的蓝牙音频再次触发语音输入的问题。\n- 改善小米蓝牙语音重连时的初始化顺序。在“始终使用遥控器麦克风”模式下，小米和海信都能在后台检查麦克风时响应语音键。\n- 快速重复按键时，优先播放新一次按下的提示音。小米连接重启时，海信正在播放的提示音可以继续。\n- 本地实测中，两支遥控器的语音输入和提示音均正常，空闲时未出现语音窗口自行弹出。\n\n升级前，请先从系统托盘退出正在运行的 SaloHUb，再运行 Windows x64 安装程序。\n",
   "published_at": null,
   "draft": false,
   "prerelease": false,
   "assets": [
     {
-      "name": "SaloHUb_1.0.6_x64-setup.exe",
-      "size": 15727016,
-      "digest": "sha256:5881f6f1d561cf609ef63c6be5ccf0f0df09f6b49c04539942810a843909f346",
-      "browser_download_url": "https://github.com/MingDa9916/SaloHub/releases/download/v1.0.6/SaloHUb_1.0.6_x64-setup.exe"
+      "name": "SaloHUb_1.0.7_x64-setup.exe",
+      "size": 15729157,
+      "digest": "sha256:2b1aac354d0131be1721285bf37c45f57c43cf12ada1860d6a44ec9b50ddf23f",
+      "browser_download_url": "https://github.com/MingDa9916/SaloHub/releases/download/v1.0.7/SaloHUb_1.0.7_x64-setup.exe"
     }
   ]
 }
