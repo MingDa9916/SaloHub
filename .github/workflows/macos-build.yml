@@ -2,7 +2,7 @@ name: macOS preview installers
 
 on:
   push:
-    branches: [codex/macos-remotes]
+    branches: [codex/macos-108-arm-build]
   workflow_dispatch:
 
 permissions:
@@ -18,14 +18,10 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - runner: macos-15
+          - runner: macos-15-intel
             target: aarch64-apple-darwin
             architecture: apple-silicon
             suffix: aarch64
-          - runner: macos-15-intel
-            target: x86_64-apple-darwin
-            architecture: intel
-            suffix: x64
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 45
     steps:
