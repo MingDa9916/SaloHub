@@ -1,9 +1,15 @@
 mod action_notice;
+mod notice;
 pub mod applications;
 pub mod transfer;
 pub mod config;
+#[cfg(target_os = "windows")]
 pub mod driver;
 mod gesture;
+#[cfg(target_os = "windows")]
+mod indicator;
+#[cfg(target_os = "macos")]
+#[path = "indicator_macos.rs"]
 mod indicator;
 mod input;
 mod macro_capture;
@@ -12,6 +18,10 @@ pub mod mapping;
 pub mod pointer;
 pub mod profiles;
 pub mod protocol;
+#[cfg(target_os = "windows")]
+mod usb;
+#[cfg(target_os = "macos")]
+#[path = "usb_macos.rs"]
 mod usb;
 pub mod visual;
 mod voice;
@@ -217,7 +227,7 @@ impl Runtime {
         let mut output = input::Output::default();
         let mut held: BTreeMap<String, Held> = BTreeMap::new();
         let mut mouse = MouseOwners::default();
-        let indicator = indicator::Indicator::new();
+        let indicator = indicator::Indicator::new(&app);
         let mut last_revision = self.revision.load(Ordering::Acquire);
         let mut cached_cfg = self.config.read().clone();
         indicator.set_notice_style(cached_cfg.notice_style());
@@ -250,7 +260,10 @@ impl Runtime {
                 s.charging_power_connected = None;
                 s.error = None;
             }
+            #[cfg(target_os = "windows")]
             log::info!("HISENSE receiver connected transport=winusb input_interface=02");
+            #[cfg(target_os = "macos")]
+            log::info!("HISENSE receiver connected transport=iohid");
             let mut previous = BTreeSet::new();
             let mut last_keyboard = None;
             let mut pen_sources = BTreeSet::new();
@@ -1146,11 +1159,23 @@ pub async fn hisense_setup_receiver(
     tauri::async_runtime::spawn_blocking(move || {
         let _guard = SETUP_LOCK.lock();
         r.stop();
-        let result = driver::request(enabled);
-        if enabled {
-            let _ = r.start(app);
+        #[cfg(target_os = "windows")]
+        {
+            let result = driver::request(enabled);
+            if enabled {
+                let _ = r.start(app);
+            }
+            result
         }
-        result
+        #[cfg(target_os = "macos")]
+        {
+            if enabled {
+                crate::macos::input::check_access()?;
+                r.start(app)?;
+                return Ok("已启用 USB 接收器映射".into());
+            }
+            Ok("已停止映射并释放 USB 接收器".into())
+        }
     })
     .await
     .map_err(|e| e.to_string())?

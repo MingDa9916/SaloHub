@@ -267,10 +267,17 @@ fn find_cable(host: &cpal::Host) -> Result<cpal::Device, String> {
         .map_err(|e| format!("枚举输出失败: {e}"))?;
     for d in devices {
         let Ok(name) = d.name() else { continue };
-        if name.to_ascii_lowercase().contains("cable input") {
+        #[cfg(target_os = "macos")]
+        let is_cable = crate::macos::virtual_audio_output(&name);
+        #[cfg(not(target_os = "macos"))]
+        let is_cable = name.to_ascii_lowercase().contains("cable input");
+        if is_cable {
             return Ok(d);
         }
     }
+    #[cfg(target_os = "macos")]
+    return Err("未找到 BlackHole 或 VB-CABLE 虚拟音频设备".into());
+    #[cfg(not(target_os = "macos"))]
     Err("未找到 CABLE Input (VB-Audio Virtual Cable)".into())
 }
 

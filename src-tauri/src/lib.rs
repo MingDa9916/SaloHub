@@ -4,6 +4,8 @@ pub mod chatgpt_focus;
 pub mod config;
 pub mod ipc;
 pub mod logging;
+#[cfg(target_os = "macos")]
+mod macos;
 pub mod repair;
 pub mod update;
 pub mod windows_command;
@@ -169,6 +171,8 @@ pub fn run() {
             // Deploy the bundled WinUHid SDK, then install the bundled virtual
             // keyboard driver on first run. This is required for IME global
             // hotkeys such as Doubao and WeChat, which filter SendInput events.
+            #[cfg(target_os = "windows")]
+            {
             bridges::xiaomi::winuhid_env::ensure_runtime_quiet();
             std::thread::Builder::new()
                 .name("winuhid-bootstrap".into())
@@ -177,6 +181,7 @@ pub fn run() {
                         log::warn!("WinUHid bootstrap failed: {error}");
                     }
                 })?;
+            }
 
             let launch_args: Vec<String> = std::env::args().collect();
             if let Some(window) = app.get_webview_window("main") {

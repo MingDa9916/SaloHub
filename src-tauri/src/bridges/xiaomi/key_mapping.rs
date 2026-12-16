@@ -2853,10 +2853,14 @@ fn tap_unicode_text(text: &str) -> bool {
         );
         complete
     }
-    #[cfg(not(target_os = "windows"))]
+    #[cfg(target_os = "macos")]
+    {
+        crate::macos::input::text(text)
+    }
+    #[cfg(not(any(target_os = "windows", target_os = "macos")))]
     {
         let _ = text;
-        true
+        false
     }
 }
 
@@ -2961,11 +2965,19 @@ fn key_chord(vks: &[u16], key_up: bool) -> bool {
         record_send_input_result(true, String::new());
         true
     }
-    #[cfg(not(target_os = "windows"))]
+    #[cfg(target_os = "macos")]
+    {
+        let ok = crate::macos::input::chord(vks, key_up);
+        record_send_input_result(
+            ok,
+            if ok { String::new() } else { "macOS 无法发送此组合键，请检查按键及辅助功能权限".into() },
+        );
+        ok
+    }
+    #[cfg(not(any(target_os = "windows", target_os = "macos")))]
     {
         let _ = (vks, key_up);
-        record_send_input_result(true, String::new());
-        true
+        false
     }
 }
 

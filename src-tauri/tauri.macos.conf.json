@@ -1,0 +1,11 @@
+{
+  "bundle": {
+    "targets": ["dmg"],
+    "resources": [],
+    "icon": ["icons/icon.icns", "icons/icon.png"],
+    "macOS": {
+      "minimumSystemVersion": "12.0",
+      "signingIdentity": "-"
+    }
+  }
+}

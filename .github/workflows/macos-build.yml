@@ -1,0 +1,61 @@
+name: macOS preview installers
+
+on:
+  push:
+    branches: [codex/macos-remotes]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: salohub-macos-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: macos-15
+            target: aarch64-apple-darwin
+            architecture: apple-silicon
+          - runner: macos-15-intel
+            target: x86_64-apple-darwin
+            architecture: intel
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - name: Install build dependencies
+        run: |
+          rustup update stable --no-self-update
+          rustup target add --toolchain stable "${{ matrix.target }}"
+          npm ci
+      - name: Build installer
+        env:
+          CARGO_PROFILE_RELEASE_LTO: thin
+          CARGO_PROFILE_RELEASE_CODEGEN_UNITS: 16
+        run: npm run tauri -- build --target "${{ matrix.target }}" --bundles dmg -- --locked
+      - name: Verify installer and application
+        run: |
+          bundle="src-tauri/target/${{ matrix.target }}/release/bundle"
+          dmg=("$bundle"/dmg/*.dmg)
+          test -f "${dmg[0]}"
+          app="$bundle/macos/SaloHUb.app"
+          codesign --verify --deep --strict "$app"
+          lipo -archs "$app/Contents/MacOS/SaloHUb"
+          hdiutil verify "${dmg[0]}"
+          cd "$bundle/dmg"
+          shasum -a 256 ./*.dmg > SHA256SUMS.txt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: SaloHUb-macOS-${{ matrix.architecture }}
+          path: src-tauri/target/${{ matrix.target }}/release/bundle/dmg/
+          if-no-files-found: error
+          retention-days: 14

@@ -1,5 +1,6 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::time::{Duration, Instant};
+#[cfg(target_os = "windows")]
 use windows::Win32::{
     Foundation::POINT,
     Graphics::Gdi::{GetMonitorInfoW, MonitorFromPoint, MONITORINFO, MONITOR_DEFAULTTONEAREST},
@@ -13,9 +14,11 @@ use windows::Win32::{
     },
 };
 const MARKER: usize = 0x4853524d;
+#[cfg(target_os = "windows")]
 pub fn extended(vk: u16, scan: u32) -> bool {
     scan & 0xff00 == 0xe000 || matches!(vk,0x21..=0x28|0x2c..=0x2e|0x5b|0x5c|0x6f|0x90|0xa3|0xa5)
 }
+#[cfg(target_os = "windows")]
 pub fn key(vk: u16, down: bool) -> bool {
     let keypad_enter = vk == 0x10d;
     let vk = if keypad_enter { 0x0d } else { vk };
@@ -45,6 +48,7 @@ pub fn key(vk: u16, down: bool) -> bool {
         },
     })
 }
+#[cfg(target_os = "windows")]
 pub fn mouse(right: bool, down: bool) -> bool {
     let flags = match (right, down) {
         (false, true) => MOUSEEVENTF_LEFTDOWN,
@@ -66,6 +70,7 @@ pub fn mouse(right: bool, down: bool) -> bool {
         },
     })
 }
+#[cfg(target_os = "windows")]
 fn send(input: INPUT) -> bool {
     let ok = unsafe { SendInput(&[input], std::mem::size_of::<INPUT>() as i32) } == 1;
     if !ok {
@@ -76,14 +81,17 @@ fn send(input: INPUT) -> bool {
     }
     ok
 }
+#[cfg(target_os = "windows")]
 pub fn cursor() -> (i32, i32) {
     let mut p = POINT::default();
     let _ = unsafe { GetCursorPos(&mut p) };
     (p.x, p.y)
 }
+#[cfg(target_os = "windows")]
 pub fn move_to(p: (i32, i32)) {
     let _ = unsafe { SetCursorPos(p.0, p.1) };
 }
+#[cfg(target_os = "windows")]
 pub fn bounds() -> super::pointer::Bounds {
     super::pointer::Bounds {
         left: unsafe { GetSystemMetrics(SM_XVIRTUALSCREEN) } as f64,
@@ -92,6 +100,7 @@ pub fn bounds() -> super::pointer::Bounds {
         height: unsafe { GetSystemMetrics(SM_CYVIRTUALSCREEN) }.max(1) as f64,
     }
 }
+#[cfg(target_os = "windows")]
 pub fn text(text: &str) {
     for ch in text.encode_utf16() {
         for flags in [KEYEVENTF_UNICODE, KEYEVENTF_UNICODE | KEYEVENTF_KEYUP] {
@@ -111,11 +120,20 @@ pub fn text(text: &str) {
     }
 }
 
+#[cfg(target_os = "macos")]
+pub(crate) use crate::macos::input::{bounds, cursor, key, mouse, move_to};
+
+#[cfg(target_os = "macos")]
+pub fn text(value: &str) {
+    crate::macos::input::text(value);
+}
+
 #[derive(Default)]
 pub struct Output {
     held: BTreeMap<u16, usize>,
     touch_owners: BTreeSet<String>,
     touch_position: Option<(i32, i32)>,
+    #[cfg(target_os = "windows")]
     touch_ready: bool,
     gesture: super::gesture::Gesture,
     tap_until: Option<Instant>,
@@ -223,6 +241,8 @@ impl Output {
             self.touch_finish(true)?;
         }
         if self.touch_position.is_none() {
+            #[cfg(target_os = "windows")]
+            {
             if !self.touch_ready {
                 // Match Microsoft's native example: capacity 10, contact ID 0.
                 // Keep initialization on this input worker and retry after failures.
@@ -239,6 +259,15 @@ impl Output {
                 return Err(error);
             }
             self.touch_position = Some(point);
+            }
+            #[cfg(target_os = "macos")]
+            {
+                crate::macos::input::check_access()?;
+                if !mouse(false, true) {
+                    return Err("无法发送鼠标按下事件".into());
+                }
+                self.touch_position = Some(cursor());
+            }
         }
         self.touch_owners.insert(source.into());
         Ok(())
@@ -246,6 +275,7 @@ impl Output {
     pub fn touch_update(&mut self) -> Result<(), String> {
         if self.touch_position.is_some() && !self.touch_owners.is_empty() {
             let point = touch_cursor()?;
+            #[cfg(target_os = "windows")]
             touch_frame(
                 point,
                 POINTER_FLAG_UPDATE | POINTER_FLAG_INRANGE | POINTER_FLAG_INCONTACT,
@@ -271,9 +301,11 @@ impl Output {
         // ERROR_INVALID_PARAMETER cancels the Windows injection contacts.
         // Discard our stale contact too, so the next press can start a new DOWN.
         self.touch_position = None;
-        self.touch_ready = false;
+        #[cfg(target_os = "windows")]
+        { self.touch_ready = false; }
         log::warn!("HISENSE touch contact cancellation failed");
     }
+    #[cfg(target_os = "windows")]
     fn touch_finish(&mut self, cancelled: bool) -> Result<(), String> {
         if let Some(point) = self.touch_position {
             // UP must use the exact position of the last successful touch frame.
@@ -297,6 +329,17 @@ impl Output {
         }
         Ok(())
     }
+    #[cfg(target_os = "macos")]
+    fn touch_finish(&mut self, _cancelled: bool) -> Result<(), String> {
+        if self.touch_position.is_some() {
+            if !mouse(false, false) {
+                return Err("无法发送鼠标松开事件".into());
+            }
+            self.touch_position = None;
+        }
+        Ok(())
+    }
+
     pub fn press(&mut self, keys: &[u16]) -> bool {
         let mut done = Vec::new();
         for &k in keys {
@@ -338,6 +381,7 @@ impl Output {
 
 /// Windows touch contact, including stationary updates for press-and-hold.
 /// https://learn.microsoft.com/windows/win32/api/winuser/nf-winuser-injecttouchinput
+#[cfg(target_os = "windows")]
 fn touch_frame(point: (i32, i32), flags: POINTER_FLAGS) -> Result<(), String> {
     let mut contact = POINTER_TOUCH_INFO::default();
     contact.pointerInfo.pointerType = PT_TOUCH;
@@ -379,6 +423,7 @@ fn touch_frame(point: (i32, i32), flags: POINTER_FLAGS) -> Result<(), String> {
     Err("触屏点按暂时未就绪，请松开确定键后重试".into())
 }
 
+#[cfg(target_os = "windows")]
 pub fn touch_cursor() -> Result<(i32, i32), String> {
     // GetCursorPos may return DPI-virtualized coordinates on a worker thread.
     // Touch injection always takes physical desktop pixels.
@@ -401,6 +446,11 @@ pub fn touch_cursor() -> Result<(i32, i32), String> {
         point.y.clamp(rect.top, rect.bottom - 1),
     ))
 }
+#[cfg(target_os = "macos")]
+pub fn touch_cursor() -> Result<(i32, i32), String> {
+    Ok(cursor())
+}
+
 impl Drop for Output {
     fn drop(&mut self) {
         self.release_all();

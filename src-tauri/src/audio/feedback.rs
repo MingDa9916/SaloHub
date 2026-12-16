@@ -21,7 +21,7 @@ static START_BEGUN: AtomicU64 = AtomicU64::new(0);
 static END_BEGUN: AtomicU64 = AtomicU64::new(0);
 static START_LATENCY_US: AtomicU64 = AtomicU64::new(u64::MAX);
 static END_LATENCY_US: AtomicU64 = AtomicU64::new(u64::MAX);
-#[cfg(target_os = "windows")]
+#[cfg(any(target_os = "windows", target_os = "macos"))]
 static TARGET: parking_lot::Mutex<Option<Target>> = parking_lot::const_mutex(None);
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Deserialize)]
@@ -298,7 +298,7 @@ fn safe_output_name(name: &str) -> bool {
         && !name.contains("vb-audio virtual cable")
 }
 
-#[cfg(target_os = "windows")]
+#[cfg(any(target_os = "windows", target_os = "macos"))]
 struct Output {
     _stream: cpal::Stream,
     name: String,
@@ -308,7 +308,7 @@ struct Output {
     rendered: Arc<AtomicU64>,
 }
 
-#[cfg(target_os = "windows")]
+#[cfg(any(target_os = "windows", target_os = "macos"))]
 impl Output {
     fn unhealthy(&self) -> bool {
         self.failed.load(Ordering::Acquire)
@@ -373,7 +373,21 @@ fn select_device() -> Result<cpal::Device, String> {
         .ok_or_else(|| "no safe playback endpoint; voice input remains unaffected".into())
 }
 
-#[cfg(target_os = "windows")]
+#[cfg(target_os = "macos")]
+fn select_device() -> Result<cpal::Device, String> {
+    use cpal::traits::{DeviceTrait, HostTrait};
+    let host = cpal::default_host();
+    let usable = |device: &cpal::Device| device.name().ok().is_some_and(|name| {
+        !crate::macos::virtual_audio_output(&name)
+    });
+    if let Some(device) = host.default_output_device().filter(usable) {
+        return Ok(device);
+    }
+    host.output_devices().map_err(|e| e.to_string())?
+        .find(usable).ok_or_else(|| "未找到用于语音提示音的播放设备".into())
+}
+
+#[cfg(any(target_os = "windows", target_os = "macos"))]
 fn build_stream<T>(
     device: &cpal::Device,
     config: &cpal::StreamConfig,
@@ -455,7 +469,7 @@ fn keep_own_notification_volume() -> windows::core::Result<u32> {
     Ok(modified)
 }
 
-#[cfg(target_os = "windows")]
+#[cfg(any(target_os = "windows", target_os = "macos"))]
 fn open_output() -> Result<Output, String> {
     use cpal::traits::{DeviceTrait, StreamTrait};
     let device = select_device()?;
@@ -490,6 +504,7 @@ fn open_output() -> Result<Output, String> {
         other => Err(format!("unsupported output sample format {other:?}")),
     }?;
     stream.play().map_err(|e| e.to_string())?;
+    #[cfg(target_os = "windows")]
     match keep_own_notification_volume() {
         Ok(count) => log::info!("VOICE FEEDBACK own_session_ducking_opt_out sessions={count}"),
         Err(error) => {
@@ -511,7 +526,7 @@ fn open_output() -> Result<Output, String> {
     })
 }
 
-#[cfg(target_os = "windows")]
+#[cfg(any(target_os = "windows", target_os = "macos"))]
 #[derive(Clone)]
 struct Target {
     generation: u64,
@@ -522,7 +537,7 @@ struct Target {
     rendered: Arc<AtomicU64>,
 }
 
-#[cfg(target_os = "windows")]
+#[cfg(any(target_os = "windows", target_os = "macos"))]
 struct Observation {
     cue: Cue,
     clip: Clip,
@@ -536,7 +551,7 @@ struct Observation {
     target: Target,
 }
 
-#[cfg(target_os = "windows")]
+#[cfg(any(target_os = "windows", target_os = "macos"))]
 impl Observation {
     fn protects_attack(&self) -> bool {
         self.live
@@ -552,7 +567,7 @@ impl Observation {
     }
 }
 
-#[cfg(target_os = "windows")]
+#[cfg(any(target_os = "windows", target_os = "macos"))]
 struct QueuedCue {
     cue: Cue,
     clip: Clip,
@@ -561,7 +576,7 @@ struct QueuedCue {
     retried: bool,
 }
 
-#[cfg(target_os = "windows")]
+#[cfg(any(target_os = "windows", target_os = "macos"))]
 fn record_completion(observed: &Observation) {
     let frames = observed
         .target
@@ -578,9 +593,10 @@ fn record_completion(observed: &Observation) {
 }
 
 /// Device enumeration and stream recovery must never occupy the cue dispatcher.
-#[cfg(target_os = "windows")]
+#[cfg(any(target_os = "windows", target_os = "macos"))]
 fn maintain_output() {
     use cpal::traits::DeviceTrait;
+    #[cfg(target_os = "windows")]
     unsafe {
         let _ = windows::Win32::System::WinRT::RoInitialize(
             windows::Win32::System::WinRT::RO_INIT_MULTITHREADED,
@@ -640,7 +656,7 @@ fn maintain_output() {
     }
 }
 
-#[cfg(target_os = "windows")]
+#[cfg(any(target_os = "windows", target_os = "macos"))]
 fn worker(receiver: mpsc::Receiver<(Command, Instant)>) {
     if let Err(error) = std::thread::Builder::new()
         .name("native-feedback-output".into())
@@ -857,7 +873,7 @@ fn worker(receiver: mpsc::Receiver<(Command, Instant)>) {
     }
 }
 
-#[cfg(not(target_os = "windows"))]
+#[cfg(not(any(target_os = "windows", target_os = "macos")))]
 fn worker(_receiver: mpsc::Receiver<(Command, Instant)>) {}
 
 /// An explicit, finite diagnostic mode of the same executable, not an addon.

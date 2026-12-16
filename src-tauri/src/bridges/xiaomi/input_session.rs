@@ -244,17 +244,17 @@ pub fn run_input_session(
             gate,
         )
     }
-    #[cfg(not(target_os = "windows"))]
+    #[cfg(target_os = "macos")]
     {
-        let _ = (
-            app,
-            address_u64,
-            atvv_interface_id,
-            runtime,
-            session_id,
-            gate,
-        );
-        Err("仅支持 Windows".into())
+        let _ = address_u64;
+        tauri::async_runtime::block_on(macos_run_input_session(
+            app, atvv_interface_id, runtime, session_id, gate,
+        ))
+    }
+    #[cfg(not(any(target_os = "windows", target_os = "macos")))]
+    {
+        let _ = (app, address_u64, atvv_interface_id, runtime, session_id, gate);
+        Err("系统暂未支持小米输入会话".into())
     }
 }
 
@@ -266,6 +266,156 @@ struct NotificationTokens(
         windows::Foundation::EventRegistrationToken,
     )>,
 );
+
+#[cfg(target_os = "macos")]
+async fn macos_run_input_session(
+    app: AppHandle,
+    interface: String,
+    runtime: Arc<XiaomiRuntime>,
+    session_id: u64,
+    gate: Arc<KeyEmitGate>,
+) -> Result<(), String> {
+    use btleplug::api::Peripheral as _;
+
+    crate::macos::input::check_access()?;
+    reset_atvv_subscribed();
+    let peripheral = crate::macos::xiaomi::peripheral(&interface).await?;
+    let timeout = Duration::from_secs(8);
+    peripheral.connect_with_timeout(timeout).await
+        .map_err(|e| format!("无法连接小米遥控器：{e}"))?;
+    let result = macos_run_connected(&app, &peripheral, &runtime, session_id, &gate).await;
+    let _ = tokio::time::timeout(timeout, peripheral.disconnect()).await;
+    mark_atvv_subscribed(false);
+    key_mapping::set_input_session_active(false);
+    runtime.note_atvv_result(result.as_ref().err().map(String::as_str));
+    result
+}
+
+#[cfg(target_os = "macos")]
+async fn macos_run_connected(
+    app: &AppHandle,
+    peripheral: &btleplug::platform::Peripheral,
+    runtime: &Arc<XiaomiRuntime>,
+    session_id: u64,
+    gate: &KeyEmitGate,
+) -> Result<(), String> {
+    use btleplug::api::{CharPropFlags, Peripheral as _, WriteType};
+    use futures_util::StreamExt;
+    use uuid::Uuid;
+
+    let timeout = Duration::from_secs(8);
+    peripheral.discover_services_with_timeout(timeout).await.map_err(|e| e.to_string())?;
+    let characteristics = peripheral.characteristics();
+    let find = |uuid| {
+        characteristics.iter()
+            .find(|ch| ch.service_uuid == Uuid::from_u128(ATVV_SERVICE)
+                && ch.uuid == Uuid::from_u128(uuid))
+            .ok_or_else(|| format!("小米遥控器缺少语音特征 {}", Uuid::from_u128(uuid)))
+    };
+    let tx = find(ATVV_TX)?;
+    let control = find(ATVV_CONTROL)?;
+    let audio = find(ATVV_AUDIO)?;
+    let write_type = if tx.properties.contains(CharPropFlags::WRITE_WITHOUT_RESPONSE) {
+        WriteType::WithoutResponse
+    } else {
+        WriteType::WithResponse
+    };
+    let mut notifications = peripheral.notifications().await.map_err(|e| e.to_string())?;
+    for characteristic in [control, audio] {
+        tokio::time::timeout(timeout, peripheral.subscribe(characteristic)).await
+            .map_err(|_| "订阅小米语音数据超时")?
+            .map_err(|e| format!("订阅小米语音数据失败：{e}"))?;
+    }
+    let _ = tokio::time::timeout(timeout, peripheral.write(tx, &GET_CAPS_V10, write_type)).await;
+    let gain = app.try_state::<ConfigManager>()
+        .and_then(|config| config.get_device_config("xiaomi").ok())
+        .map(|config| config.gain_db).unwrap_or(10.0);
+    let mut watchdog = AtvvStartWatchdog::new(session_id);
+    watchdog.runtime = Some(Arc::downgrade(runtime));
+    let voice = Arc::new(Mutex::new(AtvvVoiceState::new(session_id, gain)));
+    let active_keys = Arc::new(Mutex::new(HashSet::new()));
+    let mut hid = crate::macos::xiaomi::open_hid();
+    let mut next_hid_probe = Instant::now() + Duration::from_secs(2);
+    mark_atvv_subscribed(true);
+    key_mapping::set_input_session_active(true);
+    {
+        let mut health = runtime.health.lock();
+        health.raw_ready = hid.is_some();
+        health.key_bridge = if hid.is_some() { "ready" } else { "waiting" };
+    }
+    super::connect::publish_link_state(app, runtime, None, Some(true));
+    let mut tick = tokio::time::interval(Duration::from_millis(12));
+    tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+    let mut next_connection_check = Instant::now() + Duration::from_secs(1);
+    let mut buffer = [0; 64];
+    while runtime.session_active(session_id) {
+        tokio::select! {
+            notice = notifications.next() => {
+                let Some(notice) = notice else { break };
+                if !runtime.session_active(session_id) {
+                    break;
+                }
+                if notice.uuid == control.uuid {
+                    let mut mic_open = false;
+                    handle_atvv_control(app, gate, &voice, |_| mic_open = true, &watchdog, &notice.value);
+                    if mic_open {
+                        let write = tokio::time::timeout(
+                            ATVV_MIC_START_TIMEOUT,
+                            peripheral.write(tx, &[0x0C, 0x00], write_type),
+                        ).await;
+                        if !matches!(write, Ok(Ok(()))) {
+                            log::warn!("XIAOMI ATVV MIC_OPEN write failed");
+                        }
+                    }
+                } else if notice.uuid == audio.uuid {
+                    handle_atvv_audio(app, gate, &voice, &watchdog, &notice.value);
+                }
+            }
+            _ = tick.tick() => {
+                let now = Instant::now();
+                watchdog.take_timeout(session_id, now);
+                if now >= next_connection_check {
+                    next_connection_check = now + Duration::from_secs(1);
+                    if !matches!(
+                        tokio::time::timeout(Duration::from_secs(1), peripheral.is_connected()).await,
+                        Ok(Ok(true))
+                    ) {
+                        break;
+                    }
+                }
+                if hid.is_none() && now >= next_hid_probe {
+                    next_hid_probe = now + Duration::from_secs(2);
+                    hid = crate::macos::xiaomi::open_hid();
+                    let mut health = runtime.health.lock();
+                    health.raw_ready = hid.is_some();
+                    health.key_bridge = if hid.is_some() { "ready" } else { "waiting" };
+                }
+                if let Some(device) = &hid {
+                    match device.read_timeout(&mut buffer, 0) {
+                        Ok(n) if n > 0 => handle_hid_payload(app, &active_keys, gate, &buffer[..n]),
+                        Ok(_) => {},
+                        Err(e) => {
+                            log::warn!("XIAOMI IOHID input stopped: {e}");
+                            handle_hid_payload(app, &active_keys, gate, &[]);
+                            hid = None;
+                            let mut health = runtime.health.lock();
+                            health.raw_ready = false;
+                            health.key_bridge = "waiting";
+                        }
+                    }
+                }
+            }
+        }
+    }
+    handle_hid_payload(app, &active_keys, gate, &[]);
+    on_voice_remote_release(app, gate, &voice, &watchdog);
+    key_mapping::reset_voice_input_state("macos_session_end");
+    if runtime.should_stop() {
+        Ok(())
+    } else {
+        Err("小米遥控器已断开连接".into())
+    }
+}
 #[cfg(target_os = "windows")]
 impl std::ops::Deref for NotificationTokens {
     type Target = Vec<(
@@ -2213,34 +2363,7 @@ fn subscribe_atvv_service_attempt(
         return Ok(false);
     };
 
-    let voice_state = Arc::new(Mutex::new(AtvvVoiceState {
-        decoder: crate::bridges::xiaomi::adpcm_decoder::AdpcmDecoder::new_ima(),
-        streaming: false,
-        pending: Vec::new(),
-        frame_size: 120,
-        pending_sync: None,
-        last_mic_off: None,
-        gain_db,
-        frames: 0,
-        sample_rate_hz: ATVV_LEGACY_SAMPLE_RATE_HZ,
-        codec_supported: true,
-        remote_pressed: false,
-        press_at: None,
-        hold_chord_armed: false,
-        minimum_press_ms: 0,
-        press_gen: 0,
-        ble_session_id: watchdog.session_id,
-        voice_sequence: 0,
-        mic_open_at: None,
-        mic_open_to_start_ms: None,
-        idle_before_press_ms: None,
-        audio_start_at: None,
-        shortcut_ready_at: None,
-        injection_route: String::new(),
-        first_audio_at: None,
-        first_decoded_at: None,
-        decoded_activity: DecodedActivity::default(),
-    }));
+    let voice_state = Arc::new(Mutex::new(AtvvVoiceState::new(watchdog.session_id, gain_db)));
 
     let app2 = app.clone();
     let gate2 = Arc::clone(gate);
@@ -2271,7 +2394,11 @@ fn subscribe_atvv_service_attempt(
                             &app2,
                             &gate2,
                             &voice_ctrl,
-                            tx_for_mic.as_ref(),
+                            |data| {
+                                if let Some(tx) = tx_for_mic.as_ref() {
+                                    atvv_write_tx(tx, data, "MIC_OPEN");
+                                }
+                            },
                             &watchdog_ctrl,
                             &data,
                         );
@@ -2447,11 +2574,44 @@ fn handle_atvv_audio(
     }
 }
 
+impl AtvvVoiceState {
+    fn new(ble_session_id: u64, gain_db: f32) -> Self {
+        Self {
+            decoder: crate::bridges::xiaomi::adpcm_decoder::AdpcmDecoder::new_ima(),
+            streaming: false,
+            pending: Vec::new(),
+            frame_size: 120,
+            pending_sync: None,
+            last_mic_off: None,
+            gain_db,
+            frames: 0,
+            sample_rate_hz: ATVV_LEGACY_SAMPLE_RATE_HZ,
+            codec_supported: true,
+            remote_pressed: false,
+            press_at: None,
+            hold_chord_armed: false,
+            minimum_press_ms: 0,
+            press_gen: 0,
+            ble_session_id,
+            voice_sequence: 0,
+            mic_open_at: None,
+            mic_open_to_start_ms: None,
+            idle_before_press_ms: None,
+            audio_start_at: None,
+            shortcut_ready_at: None,
+            injection_route: String::new(),
+            first_audio_at: None,
+            first_decoded_at: None,
+            decoded_activity: DecodedActivity::default(),
+        }
+    }
+}
+
 fn handle_atvv_control(
     app: &AppHandle,
     gate: &KeyEmitGate,
     state: &Arc<Mutex<AtvvVoiceState>>,
-    tx: Option<&windows::Devices::Bluetooth::GenericAttributeProfile::GattCharacteristic>,
+    mut write: impl FnMut(&[u8]),
     watchdog: &AtvvStartWatchdog,
     payload: &[u8],
 ) {
@@ -2469,9 +2629,7 @@ fn handle_atvv_control(
             }
             key_mapping::mark_direct_signal("voice");
             key_mapping::mark_direct_signal("mic");
-            if let Some(tx) = tx {
-                atvv_write_tx(tx, &[0x0C, 0x00], "MIC_OPEN");
-            }
+            write(&[0x0C, 0x00]);
             log::info!(
                 "XIAOMI ATVV stage=mic_open request session={} opcode=0x08 watchdog_ms={}",
                 watchdog.session_id,

@@ -350,10 +350,14 @@ pub fn discover_and_connect(configured_address: Option<&str>) -> Result<XiaomiCo
     {
         return windows_discover_and_connect(configured_address);
     }
-    #[cfg(not(target_os = "windows"))]
+    #[cfg(target_os = "macos")]
+    {
+        tauri::async_runtime::block_on(crate::macos::xiaomi::discover(configured_address))
+    }
+    #[cfg(not(any(target_os = "windows", target_os = "macos")))]
     {
         let _ = configured_address;
-        Err("小米遥控器连接仅支持 Windows".into())
+        Err("系统暂未支持小米遥控器".into())
     }
 }
 
@@ -364,6 +368,8 @@ pub fn monitor_connection(
     app: Option<tauri::AppHandle>,
 ) -> Result<(), String> {
     let session_id = stop.begin_session();
+    #[cfg(target_os = "windows")]
+    {
     let mut key_session = None;
     if let Some(app) = app.clone() {
         key_session = Some(crate::bridges::xiaomi::key_log::start_key_logger(
@@ -374,18 +380,27 @@ pub fn monitor_connection(
             conn.atvv_interface_id.clone(),
         ));
     }
-    #[cfg(target_os = "windows")]
-    {
         let result = windows_monitor_connection(conn.address_u64, Arc::clone(&stop), session_id);
         if let Some(session) = key_session {
             session.stop_and_join(&stop, session_id, "monitor_end");
         }
         return result;
     }
-    #[cfg(not(target_os = "windows"))]
+    #[cfg(target_os = "macos")]
     {
-        let _ = (conn, stop, app, session_id, key_session);
-        Err("小米遥控器连接仅支持 Windows".into())
+        let app = app.ok_or("小米输入会话缺少应用实例")?;
+        let result = super::input_session::run_input_session(
+            app.clone(), 0, conn.atvv_interface_id.clone(), stop.clone(), session_id,
+            Arc::new(super::key_log::KeyEmitGate::new(90)),
+        );
+        stop.end_session(session_id, "monitor_end");
+        publish_link_state(&app, &stop, None, Some(false));
+        return result;
+    }
+    #[cfg(not(any(target_os = "windows", target_os = "macos")))]
+    {
+        let _ = (conn, stop, app, session_id);
+        Err("系统暂未支持小米遥控器".into())
     }
 }
 

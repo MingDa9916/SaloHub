@@ -26,52 +26,14 @@ use windows::{
     },
 };
 
-#[derive(Clone)]
-pub enum Notice {
-    Mode(Mode),
-    Trail(bool),
-    Profile(String),
-    Action {
-        caption: String,
-        description: String,
-    },
-}
-impl Notice {
-    fn title(&self) -> &str {
-        match self {
-            Self::Mode(mode) => mode.title(),
-            Self::Trail(true) => "荧光笔开启",
-            Self::Trail(false) => "荧光笔关闭",
-            Self::Profile(name) => name.as_str(),
-            Self::Action { description, .. } => description.as_str(),
-        }
-    }
-    pub fn action(caption: String, description: String, previous: Option<Self>) -> Self {
-        // Keep the result of mode/profile/trail switches, instead of replacing
-        // it with the generic action name that initiated the switch.
-        let description = match previous {
-            Some(result @ (Self::Mode(_) | Self::Trail(_) | Self::Profile(_))) => {
-                result.title().to_owned()
-            }
-            _ => description,
-        };
-        Self::Action {
-            caption,
-            description,
-        }
-    }
-    fn caption(&self) -> Option<&str> {
-        match self {
-            Self::Action { caption, .. } => Some(caption.as_str()),
-            _ => None,
-        }
-    }
-}
+pub use super::notice::Notice;
+
 const SIDE: i32 = 64;
 #[link(name = "user32")]
 unsafe extern "system" {
     fn SetThreadDpiAwarenessContext(context: isize) -> isize;
 }
+
 #[derive(Clone)]
 struct Frame {
     position: (i32, i32),
@@ -102,7 +64,7 @@ pub struct Indicator {
     error: Arc<Mutex<Option<String>>>,
 }
 impl Indicator {
-    pub fn new() -> Self {
+    pub fn new(_app: &tauri::AppHandle) -> Self {
         let frame = Arc::new(Mutex::new(Frame::default()));
         let stop = Arc::new(AtomicBool::new(false));
         let error = Arc::new(Mutex::new(None));

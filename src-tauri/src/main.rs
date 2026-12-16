@@ -1,9 +1,10 @@
 // Windows GUI：始终无控制台窗口（含子进程 CLI 入口）。调试日志写文件；需要控制台时设 RUST_LOG 并自行 AllocConsole。
-#![windows_subsystem = "windows"]
+#![cfg_attr(target_os = "windows", windows_subsystem = "windows")]
 
 fn main() {
     let args: Vec<String> = std::env::args().collect();
     match args.get(1).map(String::as_str) {
+        #[cfg(target_os = "windows")]
         Some("hisense-driver") => {
             std::process::exit(nexus_prime_lib::bridges::hisense::driver::run_cli(&args));
         }

@@ -32,6 +32,7 @@ xz2 = "0.1"
 sha2 = "0.10"
 reqwest = { version = "0.13", features = ["blocking", "json"] }
 semver = "1"
+cpal = "0.15"
 
 # Windows APIs for BLE, HID, keyboard hooks
 [target.'cfg(target_os = "windows")'.dependencies]
@@ -76,10 +77,16 @@ windows = { version = "0.58", features = [
     "Win32_System_Com_StructuredStorage",
     "Win32_UI_Shell_PropertiesSystem",
 ] }
-cpal = "0.15"
+[target.'cfg(target_os = "macos")'.dependencies]
+btleplug = "0.12"
+futures-util = "0.3"
+hidapi = "2.6"
+plist = "1"
+uuid = "1"
 
 # For audio resampling
-rubato = "0.14"
+[target.'cfg(target_os = "windows")'.dependencies.rubato]
+version = "0.14"
 
 [profile.dev]
 opt-level = 1
