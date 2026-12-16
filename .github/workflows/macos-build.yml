@@ -47,10 +47,19 @@ jobs:
           bundle="src-tauri/target/${{ matrix.target }}/release/bundle"
           dmg=("$bundle"/dmg/*.dmg)
           test -f "${dmg[0]}"
-          app="$bundle/macos/SaloHUb.app"
-          codesign --verify --deep --strict "$app"
-          lipo -archs "$app/Contents/MacOS/SaloHUb"
           hdiutil verify "${dmg[0]}"
+          mount="$(mktemp -d)"
+          trap 'hdiutil detach "$mount" >/dev/null 2>&1 || true; rmdir "$mount" 2>/dev/null || true' EXIT
+          hdiutil attach "${dmg[0]}" -mountpoint "$mount" -readonly -nobrowse -noautoopen
+          app="$mount/SaloHUb.app"
+          codesign --verify --deep --strict "$app"
+          case "${{ matrix.target }}" in
+            aarch64-*) expected=arm64 ;;
+            x86_64-*) expected=x86_64 ;;
+          esac
+          test "$(lipo -archs "$app/Contents/MacOS/SaloHUb")" = "$expected"
+          /usr/libexec/PlistBuddy -c 'Print :NSBluetoothAlwaysUsageDescription' "$app/Contents/Info.plist"
+          /usr/libexec/PlistBuddy -c 'Print :NSMicrophoneUsageDescription' "$app/Contents/Info.plist"
           cd "$bundle/dmg"
           shasum -a 256 ./*.dmg > SHA256SUMS.txt
       - uses: actions/upload-artifact@v4
