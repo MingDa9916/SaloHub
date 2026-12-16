@@ -503,6 +503,19 @@ impl HisenseConfig {
         if cfg.repair_input_sources() {
             cfg.save(path)?;
         }
+        #[cfg(target_os = "macos")]
+        {
+            use crate::macos::input::FN_KEY;
+            let keys = match (cfg.voice_profile.as_str(), cfg.voice_mode.as_str(), cfg.voice_keys.as_slice()) {
+                ("wechat", "Toggle", [0xa2, 0x5b]) => Some(vec![FN_KEY, 0x20]),
+                ("wechat-current", "Hold", [0xa2, 0xa0, 0x44]) => Some(vec![FN_KEY]),
+                _ => None,
+            };
+            if let Some(keys) = keys {
+                cfg.voice_keys = keys;
+                cfg.save(path)?;
+            }
+        }
         cfg.validate()?;
         Ok(cfg)
     }

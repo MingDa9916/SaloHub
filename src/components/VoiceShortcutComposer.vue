@@ -3,6 +3,9 @@ import AppIcon from "./AppIcon.vue";
 import { computed, nextTick, ref, watch } from "vue";
 import {
   SHORTCUT_SYMBOL_OPTIONS,
+  MAC_FN_KEY,
+  isMac,
+  platformShortcutLabels,
   composeShortcutVks,
   keyLabel,
   parseShortcutText,
@@ -36,7 +39,9 @@ const keyRows = ref<KeyRow[]>([]);
 const keyFields = ref<HTMLFieldSetElement | null>(null);
 let nextRowId = 0;
 
+const example = isMac ? "Command+K" : "Alt+F4";
 const keyGroups: KeyGroup[] = [
+  ...(isMac ? [{ label: "Mac 键盘", options: [{ value: MAC_FN_KEY, label: "Fn" }] }] : []),
   {
     label: "字母",
     options: Array.from({ length: 26 }, (_, index) => ({ value: 0x41 + index, label: String.fromCharCode(0x41 + index) })),
@@ -134,7 +139,7 @@ watch(() => props.initialKeys, resetFromKeys, { immediate: true });
       <button type="button" class="shortcut-composer-close" aria-label="关闭手动组合" @click="emit('cancel')"><AppIcon name="close" :size="20" /></button>
     </div>
 
-    <p class="shortcut-composer-note">不依赖系统键盘钩子。可直接输入 <code>Alt+F4</code>，或从下方选择按键。</p>
+    <p class="shortcut-composer-note">不依赖系统键盘钩子。可直接输入 <code>{{ example }}</code>，或从下方选择按键。</p>
 
     <label class="shortcut-text-input">
       <span>快捷键文本</span>
@@ -143,7 +148,7 @@ watch(() => props.initialKeys, resetFromKeys, { immediate: true });
         name="shortcut-text"
         autocomplete="off"
         spellcheck="false"
-        placeholder="例如 Alt+F4"
+        :placeholder="'例如 ' + example"
         :aria-invalid="usesText && Boolean(activeShortcut.error)"
         aria-describedby="shortcut-text-help"
       />
@@ -156,10 +161,10 @@ watch(() => props.initialKeys, resetFromKeys, { immediate: true });
     </div>
 
     <fieldset ref="keyFields" class="shortcut-composer-fields" :disabled="usesText" aria-label="下拉选择按键">
-      <label><span>Ctrl</span><select v-model="ctrl"><option value="none">不使用</option><option value="generic">任意 Ctrl</option><option value="left">左 Ctrl</option><option value="right">右 Ctrl</option></select></label>
+      <label><span>{{ platformShortcutLabels("Ctrl") }}</span><select v-model="ctrl"><option value="none">不使用</option><option value="generic">{{ platformShortcutLabels("任意 Ctrl") }}</option><option value="left">{{ platformShortcutLabels("左 Ctrl") }}</option><option value="right">{{ platformShortcutLabels("右 Ctrl") }}</option></select></label>
       <label><span>Shift</span><select v-model="shift"><option value="none">不使用</option><option value="generic">任意 Shift</option><option value="left">左 Shift</option><option value="right">右 Shift</option></select></label>
-      <label><span>Alt</span><select v-model="alt"><option value="none">不使用</option><option value="generic">任意 Alt</option><option value="left">左 Alt</option><option value="right">右 Alt</option></select></label>
-      <label><span>Win</span><select v-model="win"><option value="none">不使用</option><option value="left">左 Win</option><option value="right">右 Win</option></select></label>
+      <label><span>{{ platformShortcutLabels("Alt") }}</span><select v-model="alt"><option value="none">不使用</option><option value="generic">{{ platformShortcutLabels("任意 Alt") }}</option><option value="left">{{ platformShortcutLabels("左 Alt") }}</option><option value="right">{{ platformShortcutLabels("右 Alt") }}</option></select></label>
+      <label><span>{{ platformShortcutLabels("Win") }}</span><select v-model="win"><option value="none">不使用</option><option value="left">{{ platformShortcutLabels("左 Win") }}</option><option value="right">{{ platformShortcutLabels("右 Win") }}</option></select></label>
       <div v-for="(row, index) in keyRows" :key="row.id" class="shortcut-key-row">
         <label>
           <span>{{ index === 0 ? "主键" : `附加键 ${index}` }}</span>

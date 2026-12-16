@@ -1,5 +1,6 @@
 import type { DeviceConfig, KeyAction, TriggerMode, VoiceInputProfile } from "../types";
 import { normalizeVoiceShortcutConfig } from "./voiceShortcut";
+import { isMac, MAC_FN_KEY, platformShortcutLabels } from "./shortcut";
 
 export type ImePreset = VoiceInputProfile;
 
@@ -76,6 +77,25 @@ export const IME_PRESETS: Record<ImePreset, ImePresetDefinition> = {
     logMessage: "设置建议：已快速应用豆包免按语音映射（右 Alt + 空格）",
   },
 };
+
+if (isMac) {
+  for (const preset of Object.values(IME_PRESETS)) {
+    preset.applyHint = platformShortcutLabels(preset.applyHint);
+    preset.logMessage = platformShortcutLabels(preset.logMessage);
+  }
+  Object.assign(IME_PRESETS.wechat, {
+    shortcutVks: [MAC_FN_KEY, 0x20],
+    voiceHotkey: ["fn", "space"],
+    applyHint: "已应用：微信输入法免提快捷键 Fn + 空格",
+    logMessage: "已应用微信输入法 macOS 免提快捷键 Fn + 空格",
+  });
+  Object.assign(IME_PRESETS["wechat-current"], {
+    shortcutVks: [MAC_FN_KEY],
+    voiceHotkey: ["fn"],
+    applyHint: "已应用：按住 Fn 使用微信输入法语音",
+    logMessage: "已应用微信输入法 macOS Fn 长按快捷键",
+  });
+}
 
 function shortcutAction(shortcutVks: readonly number[]): KeyAction {
   if (shortcutVks.length === 1) {

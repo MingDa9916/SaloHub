@@ -83,7 +83,7 @@ btleplug = "0.13.6"
 futures-util = "0.3"
 hidapi = "2.6"
 objc2 = "0.6"
-objc2-app-kit = { version = "0.3", default-features = false, features = ["NSWorkspace", "NSRunningApplication"] }
+objc2-app-kit = { version = "0.3", default-features = false, features = ["NSBezierPath", "NSColor", "NSGraphics", "NSPanel", "NSRunningApplication", "NSView", "NSWindow", "NSWorkspace"] }
 objc2-foundation = { version = "0.3", default-features = false, features = ["NSString", "NSURL"] }
 plist = "1"
 uuid = { version = "1", features = ["v4"] }

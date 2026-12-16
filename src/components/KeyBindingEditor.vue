@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { platformShortcutLabels, MAC_FN_KEY } from "../utils/shortcut";
 import AppIcon from "./AppIcon.vue";
 import { ref, computed, onMounted, onUnmounted, watch, nextTick } from "vue";
 import { loggedInvoke as invoke } from "../utils/appLogger";
@@ -324,6 +325,7 @@ function vksToHotkeyNames(vks: number[]): string[] {
     0x12: "alt",
     0x5b: "leftwin",
     0x5c: "rightwin",
+    [MAC_FN_KEY]: "fn",
     0x20: "space",
     0x0d: "enter",
   };
@@ -396,7 +398,8 @@ function vkName(vk: number): string {
     0xb6: "App 1",
     0xb7: "App 2",
   };
-  if (map[vk]) return map[vk];
+  if (vk === MAC_FN_KEY) return "Fn";
+  if (map[vk]) return platformShortcutLabels(map[vk]);
   if (vk >= 0x41 && vk <= 0x5a) return String.fromCharCode(vk);
   if (vk >= 0x30 && vk <= 0x39) return String(vk - 0x30);
   if (vk >= 0x70 && vk <= 0x7b) return `F${vk - 0x6f}`;

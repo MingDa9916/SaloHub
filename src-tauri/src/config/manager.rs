@@ -111,12 +111,24 @@ impl VoiceInputProfile {
             Self::Qianwen | Self::DoubaoHold => (&[0xA5][..], TriggerMode::Hold),
             Self::DoubaoHandsFree => (&[0xA5, 0x20][..], TriggerMode::Toggle),
         };
+        #[cfg(target_os = "macos")]
+        let keys = self.macos_wechat_binding().map_or(keys, |(keys, _)| keys);
         let actual = match action {
             KeyAction::SingleKey(vk) => vec![*vk],
             KeyAction::ComboKey(vks) => vks.clone(),
             _ => return false,
         };
         actual == keys && *trigger_mode == mode
+    }
+
+    #[cfg(target_os = "macos")]
+    pub(crate) fn macos_wechat_binding(self) -> Option<(&'static [u16], &'static [&'static str])> {
+        use crate::macos::input::FN_KEY;
+        match self {
+            Self::Wechat => Some((&[FN_KEY, 0x20], &["fn", "space"])),
+            Self::WechatCurrent | Self::WechatHold => Some((&[FN_KEY], &["fn"])),
+            _ => None,
+        }
     }
 }
 
@@ -393,6 +405,20 @@ impl ConfigManager {
         if Self::migrate_deprecated_wechat_hold_profile(config) {
             log::info!("XIAOMI CONFIG migrated deprecated wechat-hold profile to wechat-current");
             changed = true;
+        }
+        #[cfg(target_os = "macos")]
+        if let Some((keys, names)) = config.voice_input_profile.and_then(VoiceInputProfile::macos_wechat_binding) {
+            let old = match config.voice_input_profile {
+                Some(VoiceInputProfile::Wechat) => KeyAction::ComboKey(vec![0xa2, 0x5b]),
+                _ => KeyAction::ComboKey(vec![0xa2, 0xa0, 0x44]),
+            };
+            if config.button_bindings.get("mic") == Some(&old) {
+                let action = if keys.len() == 1 { KeyAction::SingleKey(keys[0]) } else { KeyAction::ComboKey(keys.to_vec()) };
+                config.button_bindings.insert("mic".into(), action.clone());
+                config.button_bindings.insert("voice".into(), action);
+                config.voice_hotkey = Some(names.iter().map(|name| (*name).to_owned()).collect());
+                changed = true;
+            }
         }
         let defaults = Self::default_config_for("xiaomi");
         for (k, v) in defaults.button_aliases {

@@ -84,6 +84,10 @@ pub fn describe(action: &Action, cfg: &HisenseConfig, mode: Mode) -> String {
 }
 
 fn key_label(key: u16) -> String {
+    #[cfg(target_os = "macos")]
+    if let Some(label) = crate::macos::input::modifier_label(key) {
+        return label.into();
+    }
     match key {
         0x30..=0x39 | 0x41..=0x5a => char::from_u32(key.into()).unwrap().to_string(),
         0x60..=0x69 => format!("Num {}", key - 0x60),

@@ -1,5 +1,11 @@
 use parking_lot::Mutex;
-use std::{collections::BTreeSet, ffi::c_void, ptr, sync::mpsc, time::Duration};
+use std::{
+    collections::BTreeSet,
+    ffi::c_void,
+    ptr,
+    sync::mpsc,
+    time::{Duration, Instant},
+};
 
 #[repr(C)]
 #[derive(Clone, Copy, Default)]
@@ -26,6 +32,7 @@ unsafe extern "C" {
     fn CGEventCreateMouseEvent(source: Event, kind: u32, position: Point, button: u32) -> Event;
     fn CGEventKeyboardSetUnicodeString(event: Event, length: usize, text: *const u16);
     fn CGEventSetFlags(event: Event, flags: u64);
+    fn CGEventSetType(event: Event, kind: u32);
     fn CGEventGetFlags(event: Event) -> u64;
     fn CGEventSetIntegerValueField(event: Event, field: u32, value: i64);
     fn CGEventGetIntegerValueField(event: Event, field: u32) -> i64;
@@ -40,7 +47,6 @@ unsafe extern "C" {
     fn CGEventTapEnable(tap: Event, enabled: bool);
     fn CGEventPost(location: u32, event: Event);
     fn CGEventSourceFlagsState(state: i32) -> u64;
-    fn CGWarpMouseCursorPosition(position: Point) -> i32;
     fn CGMainDisplayID() -> u32;
     fn CGGetActiveDisplayList(limit: u32, displays: *mut u32, count: *mut u32) -> i32;
     fn CGDisplayBounds(display: u32) -> Rect;
@@ -53,6 +59,7 @@ unsafe extern "C" {
     fn CFMachPortInvalidate(port: Event);
     fn CFRunLoopGetCurrent() -> Event;
     fn CFRunLoopAddSource(loop_: Event, source: Event, mode: Event);
+    fn CFRunLoopRun();
     fn CFRunLoopRunInMode(mode: Event, seconds: f64, return_after_source: bool) -> i32;
     static kCFRunLoopDefaultMode: Event;
 }
@@ -62,11 +69,92 @@ const SHIFT: u64 = 1 << 17;
 const CONTROL: u64 = 1 << 18;
 const OPTION: u64 = 1 << 19;
 const COMMAND: u64 = 1 << 20;
+const FN: u64 = 1 << 23;
+pub(crate) const FN_KEY: u16 = 0xe8;
+
+pub(crate) fn modifier_label(key: u16) -> Option<&'static str> {
+    Some(match key {
+        0x11 => "⌃ Control",
+        0xa2 => "左 ⌃ Control",
+        0xa3 => "右 ⌃ Control",
+        0x12 => "⌥ Option",
+        0xa4 => "左 ⌥ Option",
+        0xa5 => "右 ⌥ Option",
+        0x5b => "左 ⌘ Command",
+        0x5c => "右 ⌘ Command",
+        FN_KEY => "Fn",
+        _ => return None,
+    })
+}
 static MODIFIERS: Mutex<BTreeSet<u16>> = Mutex::new(BTreeSet::new());
 static MOUSE_BUTTONS: Mutex<[bool; 2]> = Mutex::new([false; 2]);
 static RECORDING_TAP: Mutex<bool> = Mutex::new(false);
 const EVENT_SOURCE_USER_DATA: u32 = 42;
 const INJECTED_TAG: i64 = 0x53414c4f;
+static MOUSE_MONITOR: Mutex<bool> = Mutex::new(false);
+static NATIVE_MOUSE: Mutex<Option<Instant>> = Mutex::new(None);
+
+/// Observe ordinary mouse/trackpad activity without changing or swallowing it.
+pub(crate) fn start_mouse_monitor() {
+    let mut started = MOUSE_MONITOR.lock();
+    if *started {
+        return;
+    }
+    let (ready, result) = mpsc::sync_channel(1);
+    if std::thread::Builder::new()
+        .name("macos-mouse-activity".into())
+        .spawn(move || unsafe {
+            let kinds = [1, 2, 3, 4, 5, 6, 7, 22, 25, 26, 27];
+            let mask = kinds
+                .into_iter()
+                .fold(0_u64, |mask, kind| mask | (1 << kind));
+            let tap = CGEventTapCreate(SESSION_TAP, 1, 1, mask, observe_mouse, ptr::null_mut());
+            if tap.is_null() {
+                let _ = ready.send(false);
+                return;
+            }
+            let source = CFMachPortCreateRunLoopSource(ptr::null_mut(), tap, 0);
+            if !source.is_null() {
+                CFRunLoopAddSource(CFRunLoopGetCurrent(), source, kCFRunLoopDefaultMode);
+                CGEventTapEnable(tap, true);
+                if ready.send(true).is_ok() {
+                    CFRunLoopRun();
+                }
+                CFRelease(source);
+            }
+            CFMachPortInvalidate(tap);
+            CFRelease(tap);
+        })
+        .is_ok()
+    {
+        *started = result.recv_timeout(Duration::from_secs(1)).ok() == Some(true);
+    }
+    if !*started {
+        log::warn!("macOS mouse monitor unavailable; stationary remote motion remains suppressed");
+    }
+}
+
+unsafe extern "C" fn observe_mouse(
+    proxy: Event,
+    kind: u32,
+    event: Event,
+    context: *mut c_void,
+) -> Event {
+    let _ = (proxy, context);
+    if kind < 64
+        && !event.is_null()
+        && unsafe { CGEventGetIntegerValueField(event, EVENT_SOURCE_USER_DATA) } != INJECTED_TAG
+    {
+        *NATIVE_MOUSE.lock() = Some(Instant::now());
+    }
+    event
+}
+
+pub(crate) fn native_mouse_active() -> bool {
+    NATIVE_MOUSE
+        .lock()
+        .is_some_and(|at| at.elapsed() < Duration::from_millis(200))
+}
 
 pub(crate) fn check_access() -> Result<(), String> {
     if unsafe { AXIsProcessTrusted() } {
@@ -82,6 +170,21 @@ fn modifier(key: u16) -> u64 {
         0x11 | 0xa2 | 0xa3 => CONTROL,
         0x12 | 0xa4 | 0xa5 => OPTION,
         0x5b | 0x5c => COMMAND,
+        FN_KEY => FN,
+        _ => 0,
+    }
+}
+
+fn side_flag(key: u16) -> u64 {
+    match key {
+        0x11 | 0xa2 => 0x01,
+        0x10 | 0xa0 => 0x02,
+        0xa1 => 0x04,
+        0x5b => 0x08,
+        0x5c => 0x10,
+        0x12 | 0xa4 => 0x20,
+        0xa5 => 0x40,
+        0xa3 => 0x2000,
         _ => 0,
     }
 }
@@ -145,6 +248,7 @@ fn keycode(key: u16) -> Option<u16> {
         0xdc => 42,
         0xdd => 30,
         0xde => 39,
+        FN_KEY => 63,
         _ => return None,
     })
 }
@@ -224,13 +328,17 @@ unsafe extern "C" fn record_key(_tap: Event, kind: u32, event: Event, _ctx: *mut
         return event;
     }
     let code = unsafe { CGEventGetIntegerValueField(event, 9) } as u16;
-    let vk = [0xa0, 0xa1, 0xa2, 0xa3, 0xa4, 0xa5, 0x5b, 0x5c]
-        .into_iter()
-        .chain(0x08..=0xfe)
-        .find(|vk| keycode(*vk) == Some(code));
+    let vk = [
+        0xa0, 0xa1, 0xa2, 0xa3, 0xa4, 0xa5, 0x5b, 0x5c, FN_KEY, 0x10d,
+    ]
+    .into_iter()
+    .chain(0x08..=0xfe)
+    .find(|vk| keycode(*vk) == Some(code));
     let Some(vk) = vk else { return event };
     let down = if kind == 12 {
-        (unsafe { CGEventGetFlags(event) }) & modifier(vk) != 0
+        let flags = unsafe { CGEventGetFlags(event) };
+        let side = side_flag(vk);
+        flags & (if side != 0 { side } else { modifier(vk) }) != 0
     } else {
         kind == 10
     };
@@ -262,10 +370,14 @@ pub(crate) fn key(vk: u16, down: bool) -> bool {
             held.insert(vk);
         } else {
             held.remove(&vk);
-            flags &= !modifier(vk);
         }
+        // macOS input methods detect a bare Fn/Option/Command hold through
+        // flagsChanged events, including the independent left/right bits.
+        unsafe { CGEventSetType(event, 12) };
     }
-    flags |= held.iter().map(|key| modifier(*key)).fold(0, |a, b| a | b);
+    flags |= held
+        .iter()
+        .fold(0, |flags, key| flags | modifier(*key) | side_flag(*key));
     unsafe { CGEventSetFlags(event, flags) };
     post(event)
 }
@@ -322,19 +434,24 @@ pub(crate) fn move_to((x, y): (i32, i32)) {
         x: x.into(),
         y: y.into(),
     };
-    let held = MOUSE_BUTTONS.lock();
-    let drag = if held[0] {
-        Some((6, 0))
-    } else if held[1] {
-        Some((7, 1))
-    } else {
-        None
-    };
-    if let Some((kind, button)) = drag {
-        post(unsafe { CGEventCreateMouseEvent(ptr::null_mut(), kind, point, button) });
-    } else {
-        unsafe { CGWarpMouseCursorPosition(point) };
+    let actual = current_point();
+    if (point.x - actual.x).abs() < 0.5 && (point.y - actual.y).abs() < 0.5 {
+        return;
     }
+    let held = MOUSE_BUTTONS.lock();
+    let (kind, button) = if held[0] {
+        (6, 0)
+    } else if held[1] {
+        (7, 1)
+    } else {
+        (5, 0)
+    };
+    post(unsafe { CGEventCreateMouseEvent(ptr::null_mut(), kind, point, button) });
+}
+
+pub(crate) fn main_display_top() -> f64 {
+    let main = unsafe { CGDisplayBounds(CGMainDisplayID()) };
+    main.origin.y + main.height
 }
 
 pub(crate) fn mouse(right: bool, down: bool) -> bool {

@@ -263,7 +263,10 @@ impl Runtime {
             #[cfg(target_os = "windows")]
             log::info!("HISENSE receiver connected transport=winusb input_interface=02");
             #[cfg(target_os = "macos")]
-            log::info!("HISENSE receiver connected transport=iohid");
+            {
+                crate::macos::input::start_mouse_monitor();
+                log::info!("HISENSE receiver connected transport=iohid");
+            }
             let mut previous = BTreeSet::new();
             let mut last_keyboard = None;
             let mut pen_sources = BTreeSet::new();
@@ -317,6 +320,15 @@ impl Runtime {
                     refresh_config = now + Duration::from_millis(100);
                 }
                 let cfg = &cached_cfg;
+                #[cfg(target_os = "macos")]
+                let native_mouse_active = crate::macos::input::native_mouse_active();
+                #[cfg(target_os = "windows")]
+                let native_mouse_active = false;
+                #[cfg(target_os = "macos")]
+                let mut trail_point = None;
+                if native_mouse_active {
+                    filter.reset();
+                }
                 if revision != last_revision {
                     self.mapping.lock().clear();
                     apply_macro_events(self.macro_engine.lock().clear(), &mut output, &mut mouse);
@@ -364,10 +376,11 @@ impl Runtime {
                                 &mut mouse,
                                 &voice,
                             );
-                            if cfg.pointer_enabled && output.pointer_motion_active() {
+                            if cfg.pointer_enabled && !native_mouse_active && output.pointer_motion_active() {
+                                let actual = input::cursor();
                                 let position = filter.update(
                                     (pen.x, pen.y),
-                                    input::cursor(),
+                                    actual,
                                     input::bounds(),
                                     cfg.sensitivity,
                                     cfg.deadzone_pixels,
@@ -375,7 +388,13 @@ impl Runtime {
                                     pen_dt,
                                     cfg.adaptive_sensitivity.then_some(cfg.precision_ratio),
                                 );
+                                #[cfg(target_os = "windows")]
                                 input::move_to(position);
+                                #[cfg(target_os = "macos")]
+                                if position != actual {
+                                    input::move_to(position);
+                                    trail_point = Some(position);
+                                }
                             } else {
                                 filter.reset();
                             }
@@ -546,6 +565,10 @@ impl Runtime {
                 }
                 apply_macro_events(self.macro_engine.lock().tick(now), &mut output, &mut mouse);
                 self.status.lock().active_macros = self.macro_engine.lock().active();
+                if native_mouse_active && output.touch_active() {
+                    output.cancel_gestures();
+                    output.touch_cancel();
+                }
                 if let Err(error) = output.gesture_tick().and_then(|_| output.touch_update()) {
                     self.status.lock().error = Some(error);
                     output.cancel_gestures();
@@ -555,9 +578,17 @@ impl Runtime {
                 if let Some(enabled) = output.take_mode_notice() {
                     indicator.notice(enabled);
                 }
+                #[cfg(target_os = "windows")]
                 indicator.update(
                     cfg.touch_indicator_enabled && !capturing && (pointer_visible || pressed),
                     input::touch_cursor().unwrap_or_else(|_| input::cursor()),
+                    pressed,
+                );
+                #[cfg(target_os = "macos")]
+                indicator.update_pointer(
+                    cfg.touch_indicator_enabled && !capturing && !native_mouse_active && (pointer_visible || pressed),
+                    if !capturing && !native_mouse_active && pointer_visible { trail_point } else { None },
+                    !capturing && !native_mouse_active && pointer_visible,
                     pressed,
                 );
                 if let Some(error) = indicator.take_error() {

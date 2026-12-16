@@ -1686,6 +1686,10 @@ pub fn force_release_voice_shortcut(reason: &str) -> bool {
 }
 
 fn voice_injection_route_label(route: VoiceInjectionRoute) -> &'static str {
+    #[cfg(target_os = "macos")]
+    if route == VoiceInjectionRoute::SendInput {
+        return "core_graphics";
+    }
     match route {
         VoiceInjectionRoute::VirtualHid => "virtual_hid",
         VoiceInjectionRoute::SendInput => "send_input",
@@ -1752,6 +1756,13 @@ fn inject_voice_shortcut_down(
     vks: &[u16],
     profile: Option<VoiceInputProfile>,
 ) -> Option<VoiceInjectionRoute> {
+    #[cfg(target_os = "macos")]
+    {
+        let _ = profile;
+        return (!vks.is_empty() && key_chord(vks, false)).then_some(VoiceInjectionRoute::SendInput);
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
     if profile == Some(VoiceInputProfile::WechatCurrent) {
         let foreground = crate::logging::foreground_process_name();
         log::info!(
@@ -1782,6 +1793,7 @@ fn inject_voice_shortcut_down(
         log::warn!("XIAOMI VOICE shortcut primary virtual_hid failed; route=send_input_fallback vks={vks:?}");
     }
     route
+    }
 }
 
 fn inject_voice_shortcut_down_with(
@@ -1848,7 +1860,7 @@ fn is_wechat_start_voice_shortcut(vks: &[u16], profile: Option<VoiceInputProfile
     // 微信“启动语音输入”是 Ctrl+Win 点击型快捷键：遥控器按下时只发送
     // 一次完整短脉冲；抬起仅清理会话，不能再次发送 Ctrl+Win 关闭面板。
     // 已弃用的 WechatHold 会在配置边界迁移，不能进入此运行时分支。
-    matches!(profile, Some(VoiceInputProfile::Wechat)) && matches!(vks, [0xA2, 0x5B] | [0x5B, 0xA2])
+    !cfg!(target_os = "macos") && matches!(profile, Some(VoiceInputProfile::Wechat)) && matches!(vks, [0xA2, 0x5B] | [0x5B, 0xA2])
 }
 
 fn voice_hotkey_is_firmware_f5(vks: &[u16]) -> bool {
@@ -2095,6 +2107,13 @@ fn release_voice_shortcut(
     route: VoiceInjectionRoute,
     profile: Option<VoiceInputProfile>,
 ) -> bool {
+    #[cfg(target_os = "macos")]
+    {
+        let _ = (route, profile);
+        return key_chord(vks, true);
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
     // Pure Win/Alt shortcuts must be turned into a real chord
     // before the modifiers lift, otherwise Windows can open Start/the system
     // menu. WeChat start-voice Ctrl+Win is handled separately above and must
@@ -2107,6 +2126,7 @@ fn release_voice_shortcut(
         );
     }
     released && wait_for_owned_modifiers_released(vks)
+    }
 }
 
 fn is_modifier_key(vk: u16) -> bool {
@@ -2286,6 +2306,7 @@ fn vks_to_hotkey_names(vks: &[u16]) -> Vec<String> {
             0x12 => "alt".into(),
             0x5B => "leftwin".into(),
             0x5C => "rightwin".into(),
+            0xE8 => "fn".into(),
             0x20 => "space".into(),
             0x0D => "enter".into(),
             0x08 => "backspace".into(),
@@ -2408,6 +2429,7 @@ fn name_to_vk(name: &str) -> Option<u16> {
         "rightctrl" => Some(0xA3),
         "leftalt" => Some(0xA4),
         "rightalt" | "ralt" | "rmenu" => Some(0xA5),
+        "fn" | "globe" => Some(0xE8),
         "volume_mute" | "volumemute" => Some(0xAD),
         "volume_down" | "volumedown" => Some(0xAE),
         "volume_up" | "volumeup" => Some(0xAF),

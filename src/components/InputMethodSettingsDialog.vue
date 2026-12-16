@@ -2,6 +2,7 @@
 import AppIcon from "./AppIcon.vue";
 import { computed, nextTick, onMounted, onUnmounted, ref, watch } from "vue";
 import type { ImePreset } from "../utils/imePreset";
+import { isMac, platformShortcutLabels } from "../utils/shortcut";
 import doubaoIcon from "../assets/input-methods/doubao.jpg";
 import qianwenIcon from "../assets/input-methods/qianwen.jpg";
 import wechatIcon from "../assets/input-methods/wechat.jpg";
@@ -84,7 +85,21 @@ const lastAppliedPreset = ref<ImePreset | null>(null);
 const dialogRef = ref<HTMLElement | null>(null);
 const panelRef = ref<HTMLElement | null>(null);
 let lastFocusedElement: HTMLElement | null = null;
-const activeDetails = computed(() => providers[activeProvider.value]);
+const activeDetails = computed<ImeProviderDetails>(() => {
+  const provider = activeProvider.value;
+  const details = providers[provider];
+  if (!isMac) return details;
+  const options = details.options.map(option => {
+    if (option.preset === "wechat-current") return { ...option, shortcut: "Fn" };
+    if (option.preset === "wechat") return { ...option, shortcut: "Fn + 空格", label: "免提模式" };
+    return { ...option, shortcut: platformShortcutLabels(option.shortcut), action: platformShortcutLabels(option.action) };
+  });
+  return {
+    ...details,
+    note: "请在 macOS 输入法设置中核对语音快捷键。也可以在按键编辑器中手动组合。",
+    options: provider === "qianwen" ? options.filter(option => option.preset === "qianwen") : options,
+  };
+});
 
 function isImeProvider(value: string | null): value is ImeProvider {
   return providerOrder.some(provider => value === provider);

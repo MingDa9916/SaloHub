@@ -1,6 +1,14 @@
 export type ModifierSide = "none" | "generic" | "left" | "right";
 export type ModifierGroup = "ctrl" | "shift" | "alt" | "win";
 export type ShortcutKey = number | string;
+export const isMac = typeof navigator !== "undefined" && /Mac/.test(navigator.platform);
+export const MAC_FN_KEY = 0xe8;
+
+export function platformShortcutLabels(text: string): string {
+  return isMac
+    ? text.replace(/\bWin\b/g, "⌘ Command").replace(/\bAlt\b/g, "⌥ Option").replace(/\bCtrl\b/g, "⌃ Control")
+    : text;
+}
 
 const symbolLabels: Record<number, string> = {
   0xbc: ",", 0xbe: ".", 0xbf: "/", 0xba: ";", 0xde: "'",
@@ -114,7 +122,8 @@ export function keyLabel(vk: number): string {
     0xb7: "应用 2",
     ...modifierLabels,
   };
-  if (map[vk]) return map[vk];
+  if (vk === MAC_FN_KEY) return "Fn";
+  if (map[vk]) return platformShortcutLabels(map[vk]);
   if (vk >= 0x41 && vk <= 0x5a) return String.fromCharCode(vk);
   if (vk >= 0x30 && vk <= 0x39) return String(vk - 0x30);
   if (vk >= 0x60 && vk <= 0x69) return `Num ${vk - 0x60}`;
@@ -122,7 +131,7 @@ export function keyLabel(vk: number): string {
   return `VK_0x${vk.toString(16).toUpperCase()}`;
 }
 
-/** Parse a hand-written shortcut without relying on the Windows keyboard hook. */
+/** Parse a hand-written shortcut without a system keyboard hook. */
 export function parseShortcutText(input: string): ShortcutResult {
   const normalized = input.trim();
   if (!normalized) return { error: "请输入至少一个按键" };
@@ -138,11 +147,16 @@ export function parseShortcutText(input: string): ShortcutResult {
     ralt: 0xa5, rightalt: 0xa5, 右alt: 0xa5,
     win: 0x5b, lwin: 0x5b, leftwin: 0x5b, 左win: 0x5b,
     rwin: 0x5c, rightwin: 0x5c, 右win: 0x5c,
+    cmd: 0x5b, command: 0x5b, "⌘": 0x5b, leftcommand: 0x5b, 左command: 0x5b,
+    rightcommand: 0x5c, 右command: 0x5c,
+    option: 0x12, "⌥": 0x12, leftoption: 0xa4, 左option: 0xa4, rightoption: 0xa5, 右option: 0xa5,
+    "⌃": 0x11, leftcontrol: 0xa2, 左control: 0xa2, rightcontrol: 0xa3, 右control: 0xa3, "⇧": 0x10,
   };
   const named: Record<string, number> = {
     backspace: 0x08, tab: 0x09, enter: 0x0d, esc: 0x1b, escape: 0x1b,
     space: 0x20, pageup: 0x21, pagedown: 0x22, end: 0x23, home: 0x24,
     left: 0x25, up: 0x26, right: 0x27, down: 0x28, insert: 0x2d, delete: 0x2e,
+    fn: MAC_FN_KEY, globe: MAC_FN_KEY,
     numplus: 0x6b, numpadplus: 0x6b, numminus: 0x6d,
     numdivide: 0x6f, numdecimal: 0x6e, mute: 0xad, volumedown: 0xae,
     volumeup: 0xaf, medianext: 0xb0, mediaprevious: 0xb1, mediastop: 0xb2,
@@ -155,7 +169,8 @@ export function parseShortcutText(input: string): ShortcutResult {
       keys.push(symbol);
       continue;
     }
-    let key = modifiers[token] ?? named[token] ?? unshiftedSymbols.get(token);
+    const alias = token.replace(/^[⌘⌥⌃⇧]\s+(?=\w)/, "").replace(/\s+/g, "");
+    let key = modifiers[alias] ?? named[alias] ?? unshiftedSymbols.get(token);
     if (key == null && /^[a-z]$/.test(token)) key = token.toUpperCase().charCodeAt(0);
     if (key == null && /^\d$/.test(token)) key = token.charCodeAt(0);
     const fn = /^f([1-9]|1\d|2[0-4])$/.exec(token);
@@ -265,6 +280,7 @@ export function vksToHotkeyNames(vks: readonly number[]): string[] {
     0xa0: "leftshift", 0xa1: "rightshift", 0x10: "shift",
     0xa4: "leftalt", 0xa5: "rightalt", 0x12: "alt",
     0x5b: "leftwin", 0x5c: "rightwin",
+    [MAC_FN_KEY]: "fn",
     0x08: "backspace", 0x09: "tab", 0x0d: "enter", 0x1b: "esc", 0x20: "space",
     0x13: "pause", 0x14: "capslock", 0x2c: "printscreen", 0x5d: "menu",
     0x90: "numlock", 0x91: "scrolllock",

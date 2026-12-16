@@ -95,6 +95,10 @@ fn normalize_chord(keys: &[u32]) -> Vec<u32> {
 }
 
 pub fn vk_to_label(vk: u32) -> String {
+    #[cfg(target_os = "macos")]
+    if let Some(label) = u16::try_from(vk).ok().and_then(crate::macos::input::modifier_label) {
+        return label.into();
+    }
     match vk {
         VK_SHIFT | VK_LSHIFT => "左 Shift".into(),
         VK_RSHIFT => "右 Shift".into(),

@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { platformShortcutLabels, MAC_FN_KEY } from "../utils/shortcut";
 import AppIcon from "../components/AppIcon.vue";
 import { onMounted, onUnmounted, computed, ref, nextTick, watch } from "vue";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
@@ -751,7 +752,8 @@ function vkDisplayName(vk: number): string {
     0xae: "Vol-",
     0xad: "Mute",
   };
-  if (map[vk]) return map[vk];
+  if (vk === MAC_FN_KEY) return "Fn";
+  if (map[vk]) return platformShortcutLabels(map[vk]);
   if (vk >= 0x41 && vk <= 0x5a) return String.fromCharCode(vk);
   if (vk >= 0x30 && vk <= 0x39) return String(vk - 0x30);
   if (vk >= 0x70 && vk <= 0x7b) return `F${vk - 0x6f}`;
