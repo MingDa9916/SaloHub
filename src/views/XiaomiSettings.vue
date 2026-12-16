@@ -1035,10 +1035,14 @@ interface VoiceEnvActionResult {
   resultCode?: string;
 }
 
+const isMac = /Mac/.test(navigator.platform);
+
 function openVoiceRepairChoice() {
   if (repairBusy.value) return;
   voiceRepairTab.value = "repair";
-  voiceChoiceMsg.value = "确认一次 Windows 管理员权限（UAC）后，应用会自动点击并完成 VB-Audio 官方安装器，无需再次手动操作。";
+  voiceChoiceMsg.value = isMac
+    ? "安装 BlackHole 2ch 后，点自动修复重新启动语音路由，并在听写应用中选择 BlackHole 作为麦克风。"
+    : "确认一次 Windows 管理员权限（UAC）后，应用会自动点击并完成 VB-Audio 官方安装器，无需再次手动操作。";
   showVoiceChoice.value = true;
 }
 

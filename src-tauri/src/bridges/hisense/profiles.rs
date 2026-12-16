@@ -20,10 +20,14 @@ impl Profile {
             || self.name.chars().count() > 60
             || self.name.contains('\0')
             || self.process_name.len() > 120
-            || !self.process_name.to_ascii_lowercase().ends_with(".exe")
+            || self.process_name.trim().is_empty()
             || self.process_name.contains(['\\', '/', ':', '\0'])
         {
-            return Err("应用名称或进程名无效，请使用 application.exe 格式".into());
+            return Err("应用名称或进程名无效".into());
+        }
+        #[cfg(not(target_os = "macos"))]
+        if !self.process_name.to_ascii_lowercase().ends_with(".exe") {
+            return Err("请使用 application.exe 格式".into());
         }
         if self
             .long_press_bindings

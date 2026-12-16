@@ -17,6 +17,7 @@ import remotePhoto from "../assets/hisense-remote-cutout.png";
 import { IME_PRESETS, type ImePreset } from "../utils/imePreset";
 
 const bridge = useHisenseStore();
+const isMac = /Mac/.test(navigator.platform);
 const config = ref<HisenseConfig | null>(null);
 const noticeDefaults = { notice_enabled: true, notice_transparency_percent: 50, notice_background_color: "#171f2b", notice_text_color: "#ffffff" };
 const noticeEnabled = computed({ get: () => config.value?.notice_enabled ?? true, set: (v: boolean) => { if(config.value) config.value.notice_enabled = v; } });
@@ -410,7 +411,7 @@ onUnmounted(() => { void saveNow(); if (bridge.status.learning_button) void invo
           <button @click="openSettings('pointer')"><strong>指向与防抖</strong><small>灵敏度、慢移精度、触摸模式</small></button>
           <button @click="openSettings('voice')"><strong>输入法设置</strong><small>输入法预设、快捷键与麦克风</small></button>
           <button @click="openSettings('bridge')"><strong>按键桥接</strong><small>{{ bridge.status.running ? '运行中 · 管理连接' : '已暂停 · 管理连接' }}</small></button>
-          <button @click="openSettings('receiver')"><strong>接收器管理</strong><small>启用独立映射或恢复驱动</small></button>
+          <button @click="openSettings('receiver')"><strong>接收器管理</strong><small>{{ isMac ? "启用或停止接收器映射" : "启用独立映射或恢复驱动" }}</small></button>
           <button @click="manualOpen=true"><strong>遥控器说明书</strong><small>功能查询、使用教程与故障排查</small></button>
         </div>
       </section>
@@ -456,7 +457,7 @@ onUnmounted(() => { void saveNow(); if (bridge.status.learning_button) void invo
           <p class="hint">UWB 当前模式：<strong>{{ pointerModeLabel }}</strong>；绑定“循环切换两种模式”的按键每按一次切换到下一种。</p>
           <p class="hint">原始触摸：圆点自由跟随，确定按下即触摸；长按移动：短按点按、长按只移动。启动默认原始触摸，遥控器自身指向仍需开启。</p>
         </section>
-      <section v-else-if="activeDialog === 'receiver'" id="hisense-receiver" class="panel receiver-tools"><div><h2>接收器管理</h2><p class="hint">首次启用独立映射需要管理员确认。只配置海信接收器，电脑键盘保持原样；启用后请让 Nexus-Prime 在后台运行。</p></div><button :disabled="busy" @click="setup(true)">启用独立按键映射</button><button :disabled="busy" @click="setup(false)">恢复接收器原驱动</button></section>
+      <section v-else-if="activeDialog === 'receiver'" id="hisense-receiver" class="panel receiver-tools"><div><h2>接收器管理</h2><p class="hint">{{ isMac ? "请在系统设置的「隐私与安全性」中允许辅助功能、输入监控和麦克风访问。" : "首次启用独立映射需要管理员确认。只配置海信接收器，电脑键盘保持原样；启用后请让 SaloHUb 在后台运行。" }}</p></div><button :disabled="busy" @click="setup(true)">启用独立按键映射</button><button :disabled="busy" @click="setup(false)">{{ isMac ? "停止映射并释放接收器" : "恢复接收器原驱动" }}</button></section>
         <section v-else-if="activeDialog === 'bridge'" class="bridge-panel">
           <div><span class="dialog-eyebrow">HISENSE · USB BRIDGE</span><h2>海信按键桥接</h2><p class="hint">服务运行时接收遥控器按键，并按已保存的配置执行动作。暂停后，指向和按键映射暂时停止，设置仍然保留。</p><p class="hint">连接接收器后可恢复；原来的 UWB 模式、触摸和慢移精度设置会继续使用。</p></div>
           <aside class="bridge-callout"><span :class="['connection', { online: bridge.status.running }]">{{ bridge.status.running ? '桥接运行中' : '桥接已暂停' }}</span><strong>{{ bridge.status.connected ? '接收器已连接' : '等待接收器' }}</strong><p class="hint">{{ busy ? '正在处理，请稍候…' : bridge.status.running ? '按键不响应时可先暂停，再重新启动。' : '启动后会重新连接海信接收器。' }}</p><button class="dialog-primary" :disabled="busy" @click="control(!bridge.status.running)">{{ busy ? '处理中…' : bridge.status.running ? '暂停按键桥接' : '启动按键桥接' }}</button></aside>

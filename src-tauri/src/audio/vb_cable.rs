@@ -785,7 +785,27 @@ fn probe_cable_endpoints() -> Result<CableEndpoints, String> {
     Ok((cable_input, cable_output))
 }
 
-#[cfg(not(target_os = "windows"))]
+#[cfg(target_os = "macos")]
+fn probe_cable_endpoints() -> Result<CableEndpoints, String> {
+    use cpal::traits::{DeviceTrait, HostTrait};
+    let host = cpal::default_host();
+    let is_virtual = |device: cpal::Device| {
+        device
+            .name()
+            .ok()
+            .is_some_and(|name| crate::macos::virtual_audio_output(&name))
+    };
+    Ok((
+        host.output_devices()
+            .map_err(|e| e.to_string())?
+            .any(is_virtual),
+        host.input_devices()
+            .map_err(|e| e.to_string())?
+            .any(is_virtual),
+    ))
+}
+
+#[cfg(not(any(target_os = "windows", target_os = "macos")))]
 fn probe_cable_endpoints() -> Result<CableEndpoints, String> {
     Ok((false, false))
 }
@@ -836,6 +856,7 @@ fn probe_and_store_voice_env_status_cache() -> Result<CableEndpoints, String> {
     probe_and_store_with(&VOICE_ENV_STATUS_CACHE, probe_cable_endpoints)
 }
 
+#[cfg(not(target_os = "macos"))]
 fn build_voice_env_status(cable_input: bool, cable_output: bool) -> VoiceEnvStatus {
     let ready = cable_input && cable_output;
     let zip = find_driver_zip();
@@ -856,6 +877,26 @@ fn build_voice_env_status(cable_input: bool, cable_output: bool) -> VoiceEnvStat
         download_page_url: DOWNLOAD_PAGE_URL.into(),
         download_zip_url: DOWNLOAD_ZIP_URL.into(),
         message,
+    }
+}
+
+#[cfg(target_os = "macos")]
+fn build_voice_env_status(cable_input: bool, cable_output: bool) -> VoiceEnvStatus {
+    let ready = cable_input && cable_output;
+    VoiceEnvStatus {
+        ready,
+        cable_input,
+        cable_output,
+        embedded_available: false,
+        embedded_zip_path: None,
+        download_page_url: crate::macos::BLACKHOLE_URL.into(),
+        download_zip_url: String::new(),
+        message: if ready {
+            "虚拟音频设备已就绪，请在听写应用中选它作为麦克风。"
+        } else {
+            "请安装 BlackHole 2ch 或 macOS 版 VB-CABLE，然后重启语音路由。"
+        }
+        .into(),
     }
 }
 
@@ -1146,6 +1187,29 @@ fn run_official_setup_installer() -> Result<VoiceEnvActionResult, String> {
 /// 检测；已就绪时只校正默认麦克风，未就绪时由界面展示修复选择。
 pub fn check_or_prompt() -> VoiceEnvActionResult {
     let status = voice_env_status();
+    #[cfg(target_os = "macos")]
+    {
+        let result = if status.ready {
+            crate::audio::pcm_router::spawn_audio_router_process()
+        } else {
+            Err(status.message.clone())
+        };
+        return VoiceEnvActionResult {
+            ok: result.is_ok(),
+            ready: status.ready,
+            needs_choice: !status.ready,
+            needs_reboot: false,
+            result_code: if result.is_ok() {
+                "voice_env.ready"
+            } else {
+                "voice_env.choice_required"
+            }
+            .into(),
+            message: result.err().unwrap_or(status.message),
+            report_path: None,
+        };
+    }
+    #[cfg(not(target_os = "macos"))]
     if status.ready {
         match find_driver_zip() {
             Some(zip) => match run_configure_script("EnsureMic", &zip) {
@@ -1187,10 +1251,29 @@ pub fn check_or_prompt() -> VoiceEnvActionResult {
 }
 
 pub fn install_embedded() -> Result<VoiceEnvActionResult, String> {
+    #[cfg(target_os = "macos")]
+    return Ok(check_or_prompt());
+    #[cfg(not(target_os = "macos"))]
     run_official_setup_installer()
 }
 
 pub fn open_download_page() -> Result<VoiceEnvActionResult, String> {
+    #[cfg(target_os = "macos")]
+    {
+        Command::new("/usr/bin/open")
+            .arg(crate::macos::BLACKHOLE_URL)
+            .spawn()
+            .map_err(|e| e.to_string())?;
+        return Ok(VoiceEnvActionResult {
+            ok: true,
+            ready: false,
+            needs_choice: false,
+            needs_reboot: false,
+            result_code: "voice_env.download_page_opened".into(),
+            message: "已打开 BlackHole 官网。安装 2ch 版本后，请重新检测语音路由。".into(),
+            report_path: None,
+        });
+    }
     #[cfg(target_os = "windows")]
     {
         Command::new("cmd")
@@ -1198,7 +1281,7 @@ pub fn open_download_page() -> Result<VoiceEnvActionResult, String> {
             .spawn()
             .map_err(|e| format!("打开下载页失败: {e}"))?;
     }
-    #[cfg(not(target_os = "windows"))]
+    #[cfg(not(any(target_os = "windows", target_os = "macos")))]
     {
         return Err("仅 Windows 支持".into());
     }

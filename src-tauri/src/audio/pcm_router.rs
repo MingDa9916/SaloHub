@@ -311,6 +311,16 @@ fn run_router(port: u16) -> Result<(), String> {
     let supported = device
         .default_output_config()
         .map_err(|e| format!("输出配置: {e}"))?;
+    #[cfg(target_os = "macos")]
+    let supported = if supported.sample_rate().0 == 48_000 {
+        supported
+    } else {
+        device
+            .supported_output_configs()
+            .map_err(|e| e.to_string())?
+            .find_map(|format| format.try_with_sample_rate(cpal::SampleRate(48_000)))
+            .ok_or("虚拟音频设备需要支持 48 kHz，请检查「音频 MIDI 设置」")?
+    };
     let sample_format = supported.sample_format();
     let stream_config = low_latency_stream_config(&supported);
     log::info!(
@@ -566,7 +576,15 @@ fn parent_alive(pid: u32) -> bool {
     }
 }
 
-#[cfg(not(target_os = "windows"))]
+#[cfg(target_os = "macos")]
+fn parent_alive(pid: u32) -> bool {
+    unsafe extern "C" {
+        fn kill(pid: i32, signal: i32) -> i32;
+    }
+    i32::try_from(pid).is_ok_and(|pid| pid > 1 && unsafe { kill(pid, 0) } == 0)
+}
+
+#[cfg(not(any(target_os = "windows", target_os = "macos")))]
 fn parent_alive(_pid: u32) -> bool {
     true
 }

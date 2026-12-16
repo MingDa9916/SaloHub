@@ -88,10 +88,7 @@ fn normalize_chord(keys: &[u32]) -> Vec<u32> {
     for m in [ctrl, shift, alt, win].into_iter().flatten() {
         out.push(m);
     }
-    let mut mains: Vec<u32> = set
-        .into_iter()
-        .filter(|vk| !is_modifier(*vk))
-        .collect();
+    let mut mains: Vec<u32> = set.into_iter().filter(|vk| !is_modifier(*vk)).collect();
     mains.sort();
     out.extend(mains);
     out
@@ -310,7 +307,10 @@ impl CaptureRuntime {
 
     fn take_pending(&self, session_id: u64) -> Option<ShortcutCapturedPayload> {
         let mut pending = self.pending.lock().unwrap();
-        if pending.as_ref().is_some_and(|payload| payload.session_id == session_id) {
+        if pending
+            .as_ref()
+            .is_some_and(|payload| payload.session_id == session_id)
+        {
             pending.take()
         } else {
             None
@@ -326,8 +326,7 @@ static SWALLOW_ACTIVE: AtomicBool = AtomicBool::new(false);
 static CAPTURE_SUBMITTED: AtomicBool = AtomicBool::new(false);
 static SWALLOW_HIT_LOGGED: AtomicBool = AtomicBool::new(false);
 static BLOCKED_VKS: LazyLock<Mutex<HashSet<u32>>> = LazyLock::new(|| Mutex::new(HashSet::new()));
-static HOOK_ENGINE: LazyLock<Mutex<Option<CaptureEngine>>> =
-    LazyLock::new(|| Mutex::new(None));
+static HOOK_ENGINE: LazyLock<Mutex<Option<CaptureEngine>>> = LazyLock::new(|| Mutex::new(None));
 static HOOK_RUNTIME: LazyLock<Mutex<Option<Arc<CaptureRuntime>>>> =
     LazyLock::new(|| Mutex::new(None));
 
@@ -353,10 +352,7 @@ fn maybe_finish_hook_after_drain() {
     if !CAPTURE_SUBMITTED.load(Ordering::SeqCst) {
         return;
     }
-    let empty = BLOCKED_VKS
-        .lock()
-        .map(|g| g.is_empty())
-        .unwrap_or(false);
+    let empty = BLOCKED_VKS.lock().map(|g| g.is_empty()).unwrap_or(false);
     if empty {
         set_swallow_active(false);
         log::info!("Shortcut capture swallow drain complete");
@@ -461,7 +457,10 @@ impl ShortcutCaptureSession {
     pub fn cancel(&self, session_id: Option<u64>) -> Result<(), String> {
         let current = self.runtime.session_id.load(Ordering::Acquire);
         if session_id.is_some_and(|id| id != current) {
-            log::info!("Shortcut capture ignored stale cancel session_id={:?} current={current}", session_id);
+            log::info!(
+                "Shortcut capture ignored stale cancel session_id={:?} current={current}",
+                session_id
+            );
             return Ok(());
         }
         self.runtime.stop.store(true, Ordering::SeqCst);
@@ -506,7 +505,14 @@ impl ShortcutCaptureSession {
 
         SWALLOW_HIT_LOGGED.store(false, Ordering::SeqCst);
         set_swallow_active(true);
-        log::info!("Shortcut capture started session_id={session_id} (special_keys detect+swallow)");
+        #[cfg(target_os = "macos")]
+        if let Err(error) = crate::macos::input::ensure_recording_tap() {
+            self.cancel(Some(session_id))?;
+            return Err(error);
+        }
+        log::info!(
+            "Shortcut capture started session_id={session_id} (special_keys detect+swallow)"
+        );
         Ok(session_id)
     }
 
@@ -583,10 +589,7 @@ mod tests {
     fn capture_single_key() {
         let mut eng = idle_engine();
         assert_eq!(eng.on_event(0x41, true), CaptureStep::Progress(vec![0x41]));
-        assert_eq!(
-            eng.on_event(0x41, false),
-            CaptureStep::Captured(vec![0x41])
-        );
+        assert_eq!(eng.on_event(0x41, false), CaptureStep::Captured(vec![0x41]));
     }
 
     #[test]
@@ -609,7 +612,10 @@ mod tests {
         eng.on_event(0x41, true);
         eng.on_event(0x41, false);
         eng.on_event(VK_LCONTROL, false);
-        assert_eq!(eng.on_event(VK_CONTROL, false), CaptureStep::Captured(vec![VK_LCONTROL, 0x41]));
+        assert_eq!(
+            eng.on_event(VK_CONTROL, false),
+            CaptureStep::Captured(vec![VK_LCONTROL, 0x41])
+        );
     }
 
     #[test]
@@ -647,7 +653,10 @@ mod tests {
             eng.on_event(vk, true);
         }
         // Typematic/repeated keydown must not create a duplicate or commit early.
-        assert_eq!(eng.on_event(0x44, true), CaptureStep::Progress(vec![VK_LCONTROL, VK_LSHIFT, VK_LMENU, 0x44]));
+        assert_eq!(
+            eng.on_event(0x44, true),
+            CaptureStep::Progress(vec![VK_LCONTROL, VK_LSHIFT, VK_LMENU, 0x44])
+        );
         eng.on_event(0x44, false);
         eng.on_event(VK_LMENU, false);
         eng.on_event(VK_LSHIFT, false);

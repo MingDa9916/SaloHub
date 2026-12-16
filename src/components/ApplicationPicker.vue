@@ -42,6 +42,7 @@ function initial(app: InstalledApplication) {
   return Array.from(name)[0]?.toLocaleUpperCase() || "·";
 }
 watch([search,sort],()=>{limit.value=100;});
+const isMac = /Mac/.test(navigator.platform);
 const rows=computed(()=>items.value.filter(a=>`${a.name} ${a.process_name} ${a.path} ${a.source}`.toLowerCase().includes(search.value.trim().toLowerCase())).sort((a,b)=>(sort.value==='source'?a.source.localeCompare(b.source,'zh-CN'):0)||a.name.localeCompare(b.name,'zh-CN',{numeric:true,sensitivity:'base'})||a.path.localeCompare(b.path)));
 const displayed = computed(() => rows.value.slice(0, limit.value));
 
@@ -104,7 +105,7 @@ onUnmounted(() => {
 </script>
 <template>
   <div v-if="open" class="app-picker-mask" @click.self="emit('close')" @keydown.esc.stop="emit('close')"><section role="dialog" aria-modal="true" aria-label="选择本机应用" class="app-picker">
-    <header><div><h2>选择本机应用</h2><p>自动收集开始菜单、已安装应用、商店应用、Steam 游戏及运行中的程序。</p></div><button aria-label="关闭应用选择" @click="emit('close')">×</button></header>
+    <header><div><h2>选择本机应用</h2><p>{{ isMac ? "扫描系统应用、应用程序文件夹和 Steam 游戏。" : "自动收集开始菜单、已安装应用、商店应用、Steam 游戏及运行中的程序。" }}</p></div><button aria-label="关闭应用选择" @click="emit('close')">×</button></header>
     <div class="picker-tools"><input ref="searchInput" v-model="search" aria-label="搜索本机应用" placeholder="搜索名称、进程或路径…" /><select v-model="sort" aria-label="应用排序"><option value="name">按名称排序</option><option value="source">按来源排序</option></select><button :disabled="busy" @click="scan(true)">{{ busy?'扫描中…':'重新扫描' }}</button></div>
     <p v-if="error" class="picker-note">{{ error }}</p><p v-else class="picker-note">{{ busy?'正在扫描，首次可能需要数十秒…':`${rows.length} 个应用 · 点击选择` }}　绿色便携软件若未出现在列表中，可用“浏览程序”补充。</p>
     <div ref="list" class="picker-list">

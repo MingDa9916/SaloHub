@@ -78,11 +78,15 @@ windows = { version = "0.58", features = [
     "Win32_UI_Shell_PropertiesSystem",
 ] }
 [target.'cfg(target_os = "macos")'.dependencies]
+base64 = "0.22"
 btleplug = "0.12"
 futures-util = "0.3"
 hidapi = "2.6"
+objc2 = "0.6"
+objc2-app-kit = { version = "0.3", default-features = false, features = ["NSWorkspace", "NSRunningApplication"] }
+objc2-foundation = { version = "0.3", default-features = false, features = ["NSString", "NSURL"] }
 plist = "1"
-uuid = "1"
+uuid = { version = "1", features = ["v4"] }
 
 # For audio resampling
 [target.'cfg(target_os = "windows")'.dependencies.rubato]

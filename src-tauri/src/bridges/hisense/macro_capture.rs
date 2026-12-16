@@ -80,6 +80,12 @@ pub fn active() -> bool {
     }
     r.active
 }
+
+#[cfg(target_os = "macos")]
+pub fn active_or_draining() -> bool {
+    let active = active();
+    active || !STATE.lock().drain.is_empty()
+}
 pub fn key(vk: u32, msg: u32, injected: bool, extended: bool) -> bool {
     if injected {
         return false;

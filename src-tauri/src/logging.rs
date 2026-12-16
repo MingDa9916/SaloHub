@@ -611,12 +611,25 @@ pub(crate) fn foreground_process_name() -> Option<String> {
     }
 }
 
-#[cfg(not(target_os = "windows"))]
+#[cfg(target_os = "macos")]
+pub(crate) fn foreground_process_name() -> Option<String> {
+    use objc2::rc::autoreleasepool;
+    use objc2_app_kit::NSWorkspace;
+    autoreleasepool(|_| {
+        NSWorkspace::sharedWorkspace()
+            .frontmostApplication()?
+            .executableURL()?
+            .lastPathComponent()
+            .map(|name| name.to_string())
+    })
+}
+
+#[cfg(not(any(target_os = "windows", target_os = "macos")))]
 pub(crate) fn foreground_process_name() -> Option<String> {
     None
 }
 
-#[cfg(target_os = "windows")]
+#[cfg(any(target_os = "windows", target_os = "macos"))]
 fn audio_endpoint_names() -> (Vec<AudioEndpointSnapshot>, Vec<AudioEndpointSnapshot>) {
     use cpal::traits::{DeviceTrait, HostTrait};
     let host = cpal::default_host();
@@ -673,7 +686,7 @@ fn audio_endpoint_names() -> (Vec<AudioEndpointSnapshot>, Vec<AudioEndpointSnaps
     (inputs, outputs)
 }
 
-#[cfg(not(target_os = "windows"))]
+#[cfg(not(any(target_os = "windows", target_os = "macos")))]
 fn audio_endpoint_names() -> (Vec<AudioEndpointSnapshot>, Vec<AudioEndpointSnapshot>) {
     (Vec::new(), Vec::new())
 }

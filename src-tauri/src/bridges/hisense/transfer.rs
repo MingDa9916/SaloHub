@@ -97,12 +97,26 @@ fn relocate(cfg: &mut HisenseConfig) -> Result<Vec<Resolution>, String> {
             }
         }
     }
-    for (id, p) in &cfg.profiles {
+    for (id, p) in &mut cfg.profiles {
+        let original = format!("配置：{} · {}", p.name, p.process_name);
         let found = apps
             .iter()
             .any(|a| a.process_name.eq_ignore_ascii_case(&p.process_name));
+        #[cfg(target_os = "macos")]
+        let found = found || {
+            let mut candidates = apps
+                .iter()
+                .filter(|a| applications::process_matches(a, &p.process_name));
+            let candidate = candidates.next().map(|app| app.process_name.clone());
+            if let Some(process) = candidate.filter(|_| candidates.next().is_none()) {
+                p.process_name = process;
+                true
+            } else {
+                false
+            }
+        };
         result.entry(format!("配置：{id}")).or_insert(Resolution {
-            original: format!("配置：{} · {}", p.name, p.process_name),
+            original,
             target: found.then(|| p.process_name.clone()),
             profile_id: Some(id.clone()),
             message: if found {

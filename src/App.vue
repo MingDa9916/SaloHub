@@ -23,6 +23,18 @@ interface ConflictSnapshot {
   hidTapPort: number;
 }
 
+interface RemoteNotice {
+  caption?: string;
+  description: string;
+  background: string;
+  text: string;
+  opacity: number;
+}
+
+const remoteNotice = ref<RemoteNotice | null>(null);
+let remoteNoticeTimer: ReturnType<typeof setTimeout> | undefined;
+let unlistenRemoteNotice: UnlistenFn | undefined;
+
 const router = useRouter();
 const route=useRoute(),mainContent=ref<HTMLElement|null>(null);
 watch(()=>route.path,()=>{if(mainContent.value)mainContent.value.scrollTop=0;});
@@ -138,11 +150,18 @@ onMounted(async () => {
   } catch (e) {
     console.warn("listen xiaomi-conflict failed:", e);
   }
+  unlistenRemoteNotice = await listen<RemoteNotice>("hisense-desktop-notice", ({ payload }) => {
+    remoteNotice.value = payload;
+    clearTimeout(remoteNoticeTimer);
+    remoteNoticeTimer = setTimeout(() => { remoteNotice.value = null; }, 1600);
+  });
 });
 
 onUnmounted(() => {
   unlistenNav?.();
   unlistenConflict?.();
+  unlistenRemoteNotice?.();
+  clearTimeout(remoteNoticeTimer);
   update.dispose();
 });
 </script>
@@ -150,6 +169,11 @@ onUnmounted(() => {
 <template>
   <div class="app-container">
     <WindowTitleBar />
+    <aside v-if="remoteNotice" class="remote-notice" role="status" :style="{ color: remoteNotice.text }">
+      <div class="remote-notice-background" :style="{ backgroundColor: remoteNotice.background, opacity: remoteNotice.opacity }"></div>
+      <small v-if="remoteNotice.caption">{{ remoteNotice.caption }}</small>
+      <strong>{{ remoteNotice.description }}</strong>
+    </aside>
     <SideNav />
     <main ref="mainContent" class="main-content thin-scrollbar">
       <RouterView />
@@ -226,6 +250,25 @@ onUnmounted(() => {
 </template>
 
 <style>
+.remote-notice {
+  position: fixed;
+  z-index: 120;
+  top: 54px;
+  left: 20px;
+  display: grid;
+  gap: 3px;
+  padding: 10px 14px;
+  pointer-events: none;
+  isolation: isolate;
+}
+
+.remote-notice-background {
+  position: absolute;
+  z-index: -1;
+  inset: 0;
+  border-radius: 10px;
+}
+
 :root {
   --primary: #3478f6;
   --primary-rgb: 52 120 246;

@@ -1,5 +1,5 @@
 use parking_lot::Mutex;
-use std::{collections::BTreeSet, ffi::c_void, ptr};
+use std::{collections::BTreeSet, ffi::c_void, ptr, sync::mpsc, time::Duration};
 
 #[repr(C)]
 #[derive(Clone, Copy, Default)]
@@ -26,6 +26,18 @@ unsafe extern "C" {
     fn CGEventCreateMouseEvent(source: Event, kind: u32, position: Point, button: u32) -> Event;
     fn CGEventKeyboardSetUnicodeString(event: Event, length: usize, text: *const u16);
     fn CGEventSetFlags(event: Event, flags: u64);
+    fn CGEventGetFlags(event: Event) -> u64;
+    fn CGEventSetIntegerValueField(event: Event, field: u32, value: i64);
+    fn CGEventGetIntegerValueField(event: Event, field: u32) -> i64;
+    fn CGEventTapCreate(
+        location: u32,
+        placement: u32,
+        options: u32,
+        mask: u64,
+        callback: unsafe extern "C" fn(Event, u32, Event, *mut c_void) -> Event,
+        context: *mut c_void,
+    ) -> Event;
+    fn CGEventTapEnable(tap: Event, enabled: bool);
     fn CGEventPost(location: u32, event: Event);
     fn CGEventSourceFlagsState(state: i32) -> u64;
     fn CGWarpMouseCursorPosition(position: Point) -> i32;
@@ -37,6 +49,12 @@ unsafe extern "C" {
 #[link(name = "CoreFoundation", kind = "framework")]
 unsafe extern "C" {
     fn CFRelease(value: *const c_void);
+    fn CFMachPortCreateRunLoopSource(allocator: Event, port: Event, order: isize) -> Event;
+    fn CFMachPortInvalidate(port: Event);
+    fn CFRunLoopGetCurrent() -> Event;
+    fn CFRunLoopAddSource(loop_: Event, source: Event, mode: Event);
+    fn CFRunLoopRunInMode(mode: Event, seconds: f64, return_after_source: bool) -> i32;
+    static kCFRunLoopDefaultMode: Event;
 }
 
 const SESSION_TAP: u32 = 1;
@@ -46,6 +64,9 @@ const OPTION: u64 = 1 << 19;
 const COMMAND: u64 = 1 << 20;
 static MODIFIERS: Mutex<BTreeSet<u16>> = Mutex::new(BTreeSet::new());
 static MOUSE_BUTTONS: Mutex<[bool; 2]> = Mutex::new([false; 2]);
+static RECORDING_TAP: Mutex<bool> = Mutex::new(false);
+const EVENT_SOURCE_USER_DATA: u32 = 42;
+const INJECTED_TAG: i64 = 0x53414c4f;
 
 pub(crate) fn check_access() -> Result<(), String> {
     if unsafe { AXIsProcessTrusted() } {
@@ -67,10 +88,15 @@ fn modifier(key: u16) -> u64 {
 
 fn keycode(key: u16) -> Option<u16> {
     // Configurations store Windows virtual keys, independent of the injection backend.
-    const LETTERS: [u16; 26] = [0, 11, 8, 2, 14, 3, 5, 4, 34, 38, 40, 37, 46, 45, 31, 35, 12, 15, 1, 17, 32, 9, 13, 7, 16, 6];
+    const LETTERS: [u16; 26] = [
+        0, 11, 8, 2, 14, 3, 5, 4, 34, 38, 40, 37, 46, 45, 31, 35, 12, 15, 1, 17, 32, 9, 13, 7, 16,
+        6,
+    ];
     const DIGITS: [u16; 10] = [29, 18, 19, 20, 21, 23, 22, 26, 28, 25];
     const NUMPAD: [u16; 10] = [82, 83, 84, 85, 86, 87, 88, 89, 91, 92];
-    const FUNCTIONS: [u16; 20] = [122, 120, 99, 118, 96, 97, 98, 100, 101, 109, 103, 111, 105, 107, 113, 106, 64, 79, 80, 90];
+    const FUNCTIONS: [u16; 20] = [
+        122, 120, 99, 118, 96, 97, 98, 100, 101, 109, 103, 111, 105, 107, 113, 106, 64, 79, 80, 90,
+    ];
     Some(match key {
         0x41..=0x5a => LETTERS[(key - 0x41) as usize],
         0x30..=0x39 => DIGITS[(key - 0x30) as usize],
@@ -128,14 +154,100 @@ fn post(event: Event) -> bool {
         return false;
     }
     unsafe {
+        CGEventSetIntegerValueField(event, EVENT_SOURCE_USER_DATA, INJECTED_TAG);
         CGEventPost(SESSION_TAP, event);
         CFRelease(event);
     }
     true
 }
 
+pub(crate) fn ensure_recording_tap() -> Result<(), String> {
+    check_access()?;
+    let mut running = RECORDING_TAP.lock();
+    if *running {
+        return Ok(());
+    }
+    let (ready, result) = mpsc::sync_channel(1);
+    std::thread::Builder::new()
+        .name("macos-recording".into())
+        .spawn(move || unsafe {
+            let mask = (1 << 10) | (1 << 11) | (1 << 12);
+            let tap = CGEventTapCreate(SESSION_TAP, 0, 0, mask, record_key, ptr::null_mut());
+            if tap.is_null() {
+                let _ = ready.send(false);
+                return;
+            }
+            let source = CFMachPortCreateRunLoopSource(ptr::null_mut(), tap, 0);
+            if source.is_null() {
+                CFMachPortInvalidate(tap);
+                CFRelease(tap);
+                let _ = ready.send(false);
+                return;
+            }
+            CFRunLoopAddSource(CFRunLoopGetCurrent(), source, kCFRunLoopDefaultMode);
+            CGEventTapEnable(tap, true);
+            if ready.send(true).is_ok() {
+                loop {
+                    CFRunLoopRunInMode(kCFRunLoopDefaultMode, 0.1, false);
+                    let mut running = RECORDING_TAP.lock();
+                    if !recording() {
+                        *running = false;
+                        break;
+                    }
+                    CGEventTapEnable(tap, true);
+                }
+            }
+            CFMachPortInvalidate(tap);
+            CFRelease(source);
+            CFRelease(tap);
+        })
+        .map_err(|e| e.to_string())?;
+    if result.recv_timeout(Duration::from_secs(2)).ok() == Some(true) {
+        *running = true;
+        Ok(())
+    } else {
+        Err("无法开始录制，请在「隐私与安全性」中允许辅助功能和输入监控".into())
+    }
+}
+
+fn recording() -> bool {
+    use crate::bridges::{hisense, shared::shortcut_capture};
+    shortcut_capture::is_swallow_active() || hisense::macro_keyboard_capture_active()
+}
+
+unsafe extern "C" fn record_key(_tap: Event, kind: u32, event: Event, _ctx: *mut c_void) -> Event {
+    use crate::bridges::{hisense, shared::shortcut_capture};
+    if !matches!(kind, 10..=12) || event.is_null() {
+        return event;
+    }
+    if unsafe { CGEventGetIntegerValueField(event, EVENT_SOURCE_USER_DATA) } == INJECTED_TAG {
+        return event;
+    }
+    let code = unsafe { CGEventGetIntegerValueField(event, 9) } as u16;
+    let vk = [0xa0, 0xa1, 0xa2, 0xa3, 0xa4, 0xa5, 0x5b, 0x5c]
+        .into_iter()
+        .chain(0x08..=0xfe)
+        .find(|vk| keycode(*vk) == Some(code));
+    let Some(vk) = vk else { return event };
+    let down = if kind == 12 {
+        (unsafe { CGEventGetFlags(event) }) & modifier(vk) != 0
+    } else {
+        kind == 10
+    };
+    let message = if down { 0x100 } else { 0x101 };
+    if shortcut_capture::try_swallow_capture_key(u32::from(vk), message, false)
+        || hisense::record_macro_key(u32::from(vk), message, false, code == 76)
+    {
+        ptr::null_mut()
+    } else {
+        event
+    }
+}
+
 pub(crate) fn key(vk: u16, down: bool) -> bool {
-    let Some(code) = keycode(vk) else { return false };
+    let Some(code) = keycode(vk) else {
+        return false;
+    };
     if check_access().is_err() {
         return false;
     }
@@ -206,9 +318,18 @@ pub(crate) fn cursor() -> (i32, i32) {
 }
 
 pub(crate) fn move_to((x, y): (i32, i32)) {
-    let point = Point { x: x.into(), y: y.into() };
+    let point = Point {
+        x: x.into(),
+        y: y.into(),
+    };
     let held = MOUSE_BUTTONS.lock();
-    let drag = if held[0] { Some((6, 0)) } else if held[1] { Some((7, 1)) } else { None };
+    let drag = if held[0] {
+        Some((6, 0))
+    } else if held[1] {
+        Some((7, 1))
+    } else {
+        None
+    };
     if let Some((kind, button)) = drag {
         post(unsafe { CGEventCreateMouseEvent(ptr::null_mut(), kind, point, button) });
     } else {
@@ -239,7 +360,10 @@ pub(crate) fn mouse(right: bool, down: bool) -> bool {
 pub(crate) fn bounds() -> crate::bridges::hisense::pointer::Bounds {
     let mut displays = [0; 32];
     let mut count = 0;
-    if unsafe { CGGetActiveDisplayList(displays.len() as u32, displays.as_mut_ptr(), &mut count) } != 0 || count == 0 {
+    if unsafe { CGGetActiveDisplayList(displays.len() as u32, displays.as_mut_ptr(), &mut count) }
+        != 0
+        || count == 0
+    {
         displays[0] = unsafe { CGMainDisplayID() };
         count = 1;
     }
@@ -255,6 +379,9 @@ pub(crate) fn bounds() -> crate::bridges::hisense::pointer::Bounds {
         bottom = bottom.max(rect.origin.y + rect.height);
     }
     crate::bridges::hisense::pointer::Bounds {
-        left, top, width: (right - left).max(1.0), height: (bottom - top).max(1.0),
+        left,
+        top,
+        width: (right - left).max(1.0),
+        height: (bottom - top).max(1.0),
     }
 }

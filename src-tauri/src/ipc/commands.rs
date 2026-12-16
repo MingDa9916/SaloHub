@@ -494,6 +494,28 @@ pub async fn capture_shortcut_poll(
 /// 获取音频设备列表
 #[tauri::command]
 pub async fn get_audio_devices() -> Result<Vec<AudioDevice>, String> {
+    #[cfg(target_os = "macos")]
+    {
+        use cpal::traits::{DeviceTrait, HostTrait};
+        let host = cpal::default_host();
+        let default_input = host
+            .default_input_device()
+            .and_then(|device| device.name().ok());
+        return Ok(host
+            .input_devices()
+            .map_err(|e| e.to_string())?
+            .filter_map(|device| {
+                let name = device.name().ok()?;
+                Some(AudioDevice {
+                    id: name.clone(),
+                    is_default: default_input.as_ref() == Some(&name),
+                    is_input: true,
+                    name,
+                })
+            })
+            .collect());
+    }
+    #[cfg(not(target_os = "macos"))]
     Ok(vec![])
 }
 
@@ -596,9 +618,17 @@ pub(crate) async fn pick_voice_feedback_source(
     use tauri_plugin_dialog::DialogExt;
     let dir = config_manager.config_dir().clone();
     tauri::async_runtime::spawn_blocking(move || {
-        let Some(file) = app.dialog().file().add_filter(
-            "Audio", &["wav", "wave", "mp3", "aac", "m4a", "mp4", "flac", "ogg", "oga", "opus", "webm"],
-        ).blocking_pick_file() else {
+        let Some(file) = app
+            .dialog()
+            .file()
+            .add_filter(
+                "Audio",
+                &[
+                    "wav", "wave", "mp3", "aac", "m4a", "mp4", "flac", "ogg", "oga", "opus", "webm",
+                ],
+            )
+            .blocking_pick_file()
+        else {
             return Ok(None);
         };
         let path = file.into_path().map_err(|error| error.to_string())?;
@@ -1683,6 +1713,13 @@ pub fn get_recovery_operation() -> Option<String> {
 }
 #[tauri::command]
 pub fn open_bluetooth_settings() -> Result<(), String> {
+    #[cfg(target_os = "macos")]
+    return std::process::Command::new("/usr/bin/open")
+        .arg("x-apple.systempreferences:com.apple.BluetoothSettings")
+        .spawn()
+        .map(|_| ())
+        .map_err(|e| e.to_string());
+    #[cfg(not(target_os = "macos"))]
     crate::windows_command::background_command("explorer.exe")
         .arg("ms-settings:bluetooth")
         .spawn()

@@ -374,24 +374,36 @@ pub async fn check_for_update(
     let current_version = app.package_info().version.to_string();
     let current = normalize_version(&current_version)
         .map_err(|error| UpdateCheckError::new(UpdateCheckStage::Validation, error))?;
-    let fetched = tokio::task::spawn_blocking(fetch_latest_release)
-        .await
-        .map_err(|error| {
-            UpdateCheckError::new(UpdateCheckStage::Task, format!("更新检查任务失败：{error}"))
-        })??;
-    let mut candidate = candidate_from_release(fetched.release, &current)
-        .map_err(|error| UpdateCheckError::new(UpdateCheckStage::Validation, error))?;
-    if let Some(found) = candidate.as_mut() {
-        let path = installer_path(&app, found)
-            .map_err(|error| UpdateCheckError::new(UpdateCheckStage::Validation, error))?;
-        found.public.downloaded = verify_cached_installer(&path, found);
+    #[cfg(target_os = "macos")]
+    {
+        manager.state.lock().candidate = None;
+        return Ok(UpdateCheckResult {
+            current_version: format!("v{current}"),
+            update: None,
+            source: "macos-preview".into(),
+        });
     }
-    manager.state.lock().candidate = candidate.clone();
-    Ok(UpdateCheckResult {
-        current_version: format!("v{current}"),
-        update: candidate.map(|value| value.public),
-        source: fetched.source.into(),
-    })
+    #[cfg(not(target_os = "macos"))]
+    {
+        let fetched = tokio::task::spawn_blocking(fetch_latest_release)
+            .await
+            .map_err(|error| {
+                UpdateCheckError::new(UpdateCheckStage::Task, format!("更新检查任务失败：{error}"))
+            })??;
+        let mut candidate = candidate_from_release(fetched.release, &current)
+            .map_err(|error| UpdateCheckError::new(UpdateCheckStage::Validation, error))?;
+        if let Some(found) = candidate.as_mut() {
+            let path = installer_path(&app, found)
+                .map_err(|error| UpdateCheckError::new(UpdateCheckStage::Validation, error))?;
+            found.public.downloaded = verify_cached_installer(&path, found);
+        }
+        manager.state.lock().candidate = candidate.clone();
+        Ok(UpdateCheckResult {
+            current_version: format!("v{current}"),
+            update: candidate.map(|value| value.public),
+            source: fetched.source.into(),
+        })
+    }
 }
 
 fn emit_progress(app: &AppHandle, downloaded: u64, total: u64) {

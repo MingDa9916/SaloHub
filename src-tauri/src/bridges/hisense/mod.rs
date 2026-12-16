@@ -1,7 +1,5 @@
 mod action_notice;
-mod notice;
 pub mod applications;
-pub mod transfer;
 pub mod config;
 #[cfg(target_os = "windows")]
 pub mod driver;
@@ -15,9 +13,11 @@ mod input;
 mod macro_capture;
 pub mod macro_engine;
 pub mod mapping;
+mod notice;
 pub mod pointer;
 pub mod profiles;
 pub mod protocol;
+pub mod transfer;
 #[cfg(target_os = "windows")]
 mod usb;
 #[cfg(target_os = "macos")]
@@ -411,10 +411,18 @@ impl Runtime {
                             );
                         } else if bytes[0] == 1 {
                             // Rollover and malformed reports lack a reliable key-up.
-                            let keep = voice_keyboard_sources(&previous, &held, &self.mapping.lock());
+                            let keep =
+                                voice_keyboard_sources(&previous, &held, &self.mapping.lock());
                             if keep.len() != previous.len() {
                                 self.edges(
-                                    &app, cfg, &mut previous, keep, &mut held, &mut output, &mut mouse, &voice,
+                                    &app,
+                                    cfg,
+                                    &mut previous,
+                                    keep,
+                                    &mut held,
+                                    &mut output,
+                                    &mut mouse,
+                                    &voice,
                                 );
                             }
                         } else if let Some(source) = protocol::raw_source(&bytes[..n]) {
@@ -463,16 +471,26 @@ impl Runtime {
                         &voice,
                     );
                 }
-                if last_keyboard.is_some_and(|last| now.duration_since(last) >= Duration::from_secs(8)) {
+                if last_keyboard
+                    .is_some_and(|last| now.duration_since(last) >= Duration::from_secs(8))
+                {
                     last_keyboard = None;
                     if !previous.is_empty() {
                         let keep = voice_keyboard_sources(&previous, &held, &self.mapping.lock());
                         if keep.len() != previous.len() {
                             // A missing key-up must not keep typing indefinitely.
                             self.edges(
-                                &app, cfg, &mut previous, keep, &mut held, &mut output, &mut mouse, &voice,
+                                &app,
+                                cfg,
+                                &mut previous,
+                                keep,
+                                &mut held,
+                                &mut output,
+                                &mut mouse,
+                                &voice,
                             );
-                            self.status.lock().error = Some("按键状态超时，已释放普通输入；请松开后重新按下".into());
+                            self.status.lock().error =
+                                Some("按键状态超时，已释放普通输入；请松开后重新按下".into());
                         }
                     }
                 }
@@ -619,7 +637,9 @@ impl Runtime {
             "hisense-key-event",
             serde_json::json!({"source":source,"button":button,"pressed":true}),
         );
-        if button.is_none() { return; }
+        if button.is_none() {
+            return;
+        }
         let action = if let Some(button) = &button {
             cfg.button_bindings
                 .get(button)
@@ -921,7 +941,9 @@ fn apply_macro_events(
     for event in events {
         match event {
             macro_engine::Event::LaunchApp(path) => {
-                if let Err(error) = applications::launch(&path) { log::warn!("Macro application launch failed: {error}"); }
+                if let Err(error) = applications::launch(&path) {
+                    log::warn!("Macro application launch failed: {error}");
+                }
             }
             macro_engine::Event::Key { key, down: true } => {
                 out.press(&[key]);
@@ -959,11 +981,17 @@ fn voice_keyboard_sources(
     held: &BTreeMap<String, Held>,
     mapping: &mapping::Mapping<Action>,
 ) -> BTreeSet<String> {
-    let is_voice = |owner: &str| held.get(owner).is_some_and(|h| matches!(h.action, Action::VoiceInput));
+    let is_voice = |owner: &str| {
+        held.get(owner)
+            .is_some_and(|h| matches!(h.action, Action::VoiceInput))
+    };
     sources
         .iter()
         .filter(|source| {
-            is_voice(source) || mapping.hold_owner(source).is_some_and(|owner| is_voice(&owner))
+            is_voice(source)
+                || mapping
+                    .hold_owner(source)
+                    .is_some_and(|owner| is_voice(&owner))
         })
         .cloned()
         .collect()
@@ -1098,12 +1126,14 @@ pub async fn hisense_import_mappings(
     if text.len() > 1_048_576 {
         return Err("映射文件不能超过 1 MB".into());
     }
-    let runtime=runtime.inner().clone();
+    let runtime = runtime.inner().clone();
     tauri::async_runtime::spawn_blocking(move || {
-        let base=runtime.config.read().clone();
+        let base = runtime.config.read().clone();
         let (cfg, _, _) = transfer::parse(&text, &base)?;
         runtime.apply_mappings(config::MappingsFile::from_config(&cfg))
-    }).await.map_err(|e|e.to_string())?
+    })
+    .await
+    .map_err(|e| e.to_string())?
 }
 #[tauri::command]
 pub fn hisense_reset_mappings(
@@ -1206,18 +1236,28 @@ mod tests {
         let [mapping::Event::Down { owner, action, .. }] = long_press.as_slice() else {
             panic!("expected the long-press voice action");
         };
-        let output = |action| Held { started: now, action, keys: vec![], repeat_at: now };
+        let output = |action| Held {
+            started: now,
+            action,
+            keys: vec![],
+            repeat_at: now,
+        };
         let held = BTreeMap::from([
             ("key:df".into(), output(Action::VoiceInput)),
             (owner.clone(), output(action.clone())),
             ("key:52".into(), output(Action::SingleKey(0x26))),
         ]);
-        let sources = ["key:df", "key:f1", "key:52", "key:fe"].map(String::from).into();
+        let sources = ["key:df", "key:f1", "key:52", "key:fe"]
+            .map(String::from)
+            .into();
         let kept = voice_keyboard_sources(&sources, &held, &mapping);
         assert_eq!(kept, ["key:df", "key:f1"].map(String::from).into());
         let key_up = mapping.up("key:f1", now + Duration::from_secs(30)).unwrap();
         assert!(matches!(key_up.as_slice(), [mapping::Event::Up(released)] if released == owner));
-        assert_eq!(voice_keyboard_sources(&kept, &held, &mapping), ["key:df"].map(String::from).into());
+        assert_eq!(
+            voice_keyboard_sources(&kept, &held, &mapping),
+            ["key:df"].map(String::from).into()
+        );
     }
 
     #[test]
@@ -1295,23 +1335,32 @@ pub fn hisense_macro_record_start(
         }
         std::thread::sleep(Duration::from_millis(5));
     }
-    // Baseline check only, before capture starts; recorded events use hook edges.
-    if (8..=0xfe).any(|vk| unsafe { windows::Win32::UI::Input::KeyboardAndMouse::GetAsyncKeyState(vk) } as u16 & 0x8000 != 0) {
+    #[cfg(target_os = "windows")]
+    {
+        // Baseline check only, before capture starts; recorded events use hook edges.
+        if (8..=0xfe).any(|vk| unsafe { windows::Win32::UI::Input::KeyboardAndMouse::GetAsyncKeyState(vk) } as u16 & 0x8000 != 0) {
         return Err("请先松开电脑键盘上的所有按键，再开始录制".into());
     }
-    crate::bridges::xiaomi::special_keys::ensure_hook_for_capture();
-    for _ in 0..20 {
-        if crate::bridges::xiaomi::special_keys::is_hook_running() {
-            break;
+        crate::bridges::xiaomi::special_keys::ensure_hook_for_capture();
+        for _ in 0..20 {
+            if crate::bridges::xiaomi::special_keys::is_hook_running() {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(5));
         }
-        std::thread::sleep(Duration::from_millis(5));
+        if !crate::bridges::xiaomi::special_keys::is_hook_running() {
+            return Err("键盘录制尚未就绪，请稍后重试".into());
+        }
+        let _ = crate::bridges::xiaomi::special_keys::bump_hook_to_front_and_settle(100);
     }
-    if !crate::bridges::xiaomi::special_keys::is_hook_running() {
-        return Err("键盘录制尚未就绪，请稍后重试".into());
-    }
-    let _ = crate::bridges::xiaomi::special_keys::bump_hook_to_front_and_settle(100);
     runtime.macro_stop.store(true, Ordering::Release);
-    macro_capture::start()
+    let session = macro_capture::start()?;
+    #[cfg(target_os = "macos")]
+    if let Err(error) = crate::macos::input::ensure_recording_tap() {
+        let _ = macro_capture::snapshot(session, true);
+        return Err(error);
+    }
+    Ok(session)
 }
 #[tauri::command]
 pub fn hisense_macro_record_poll(
@@ -1327,4 +1376,9 @@ pub fn hisense_stop_macros(runtime: State<'_, Arc<Runtime>>) {
 
 pub(crate) fn record_macro_key(vk: u32, msg: u32, injected: bool, extended: bool) -> bool {
     macro_capture::key(vk, msg, injected, extended)
+}
+
+#[cfg(target_os = "macos")]
+pub(crate) fn macro_keyboard_capture_active() -> bool {
+    macro_capture::active_or_draining()
 }
