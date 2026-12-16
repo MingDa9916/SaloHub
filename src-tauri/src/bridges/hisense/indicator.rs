@@ -1,9 +1,6 @@
 //! Tiny non-activating, click-through desktop layer for the remote's touch point.
 //! The reader publishes only its latest state: old positions are never queued.
-use super::{
-    gesture::Mode,
-    visual::{NoticeStyle, Snapshot, Style, Trail, TRAIL_SIDE},
-};
+use super::visual::{NoticeStyle, Snapshot, Style, Trail, TRAIL_SIDE};
 use parking_lot::Mutex;
 use std::{
     ffi::c_void,
@@ -661,6 +658,7 @@ fn run(frame: Arc<Mutex<Frame>>, stop: Arc<AtomicBool>) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::bridges::hisense::gesture::Mode;
     #[test]
     fn disabling_notices_clears_current_and_drops_hidden_events() {
         let indicator = Indicator {

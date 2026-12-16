@@ -79,7 +79,7 @@ windows = { version = "0.58", features = [
 ] }
 [target.'cfg(target_os = "macos")'.dependencies]
 base64 = "0.22"
-btleplug = "0.12"
+btleplug = "0.13.6"
 futures-util = "0.3"
 hidapi = "2.6"
 objc2 = "0.6"
