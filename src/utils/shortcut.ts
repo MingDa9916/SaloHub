@@ -169,7 +169,7 @@ export function parseShortcutText(input: string): ShortcutResult {
       keys.push(symbol);
       continue;
     }
-    const alias = token.replace(/^[⌘⌥⌃⇧]\s+(?=\w)/, "").replace(/\s+/g, "");
+    const alias = token.replace(/[⌘⌥⌃⇧]\s+(?=\w)/, "").replace(/\s+/g, "");
     let key = modifiers[alias] ?? named[alias] ?? unshiftedSymbols.get(token);
     if (key == null && /^[a-z]$/.test(token)) key = token.toUpperCase().charCodeAt(0);
     if (key == null && /^\d$/.test(token)) key = token.charCodeAt(0);
