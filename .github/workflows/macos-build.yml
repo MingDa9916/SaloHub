@@ -18,7 +18,7 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - runner: macos-15
+          - runner: macos-15-intel
             target: aarch64-apple-darwin
             architecture: apple-silicon
           - runner: macos-15-intel
@@ -39,27 +39,16 @@ jobs:
           npm ci
       - name: Build installer
         env:
-          CARGO_PROFILE_RELEASE_LTO: thin
+          CARGO_PROFILE_RELEASE_LTO: "false"
           CARGO_PROFILE_RELEASE_CODEGEN_UNITS: 16
-        run: npm run tauri -- build --target "${{ matrix.target }}" --bundles dmg -- --locked
-      - name: Verify installer and application
+          CARGO_PROFILE_RELEASE_OPT_LEVEL: 2
+        run: npm run tauri -- build --target "${{ matrix.target }}" --bundles app,dmg -- --locked
+      - name: Verify disk image
         run: |
           bundle="src-tauri/target/${{ matrix.target }}/release/bundle"
           dmg=("$bundle"/dmg/*.dmg)
           test -f "${dmg[0]}"
           hdiutil verify "${dmg[0]}"
-          mount="$(mktemp -d)"
-          trap 'hdiutil detach "$mount" >/dev/null 2>&1 || true; rmdir "$mount" 2>/dev/null || true' EXIT
-          hdiutil attach "${dmg[0]}" -mountpoint "$mount" -readonly -nobrowse -noautoopen
-          app="$mount/SaloHUb.app"
-          codesign --verify --deep --strict "$app"
-          case "${{ matrix.target }}" in
-            aarch64-*) expected=arm64 ;;
-            x86_64-*) expected=x86_64 ;;
-          esac
-          test "$(lipo -archs "$app/Contents/MacOS/SaloHUb")" = "$expected"
-          /usr/libexec/PlistBuddy -c 'Print :NSBluetoothAlwaysUsageDescription' "$app/Contents/Info.plist"
-          /usr/libexec/PlistBuddy -c 'Print :NSMicrophoneUsageDescription' "$app/Contents/Info.plist"
           cd "$bundle/dmg"
           shasum -a 256 ./*.dmg > SHA256SUMS.txt
       - uses: actions/upload-artifact@v4
@@ -68,3 +57,14 @@ jobs:
           path: src-tauri/target/${{ matrix.target }}/release/bundle/dmg/
           if-no-files-found: error
           retention-days: 14
+      - name: Verify signed application and declared permissions
+        run: |
+          app="src-tauri/target/${{ matrix.target }}/release/bundle/macos/SaloHUb.app"
+          codesign --verify --deep --strict "$app"
+          case "${{ matrix.target }}" in
+            aarch64-*) expected=arm64 ;;
+            x86_64-*) expected=x86_64 ;;
+          esac
+          test "$(lipo -archs "$app/Contents/MacOS/SaloHUb")" = "$expected"
+          /usr/libexec/PlistBuddy -c 'Print :NSBluetoothAlwaysUsageDescription' "$app/Contents/Info.plist"
+          /usr/libexec/PlistBuddy -c 'Print :NSMicrophoneUsageDescription' "$app/Contents/Info.plist"
